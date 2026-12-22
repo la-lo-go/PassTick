@@ -1,5 +1,7 @@
 package org.ligi.passandroid.repository
 
+import android.content.ContextWrapper
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -30,6 +32,7 @@ import org.ligi.passandroid.model.pass.BarCode
 import org.ligi.passandroid.model.pass.PassBarCodeFormat
 import org.ligi.passandroid.model.pass.PassField
 import org.ligi.passandroid.model.pass.PassImpl
+import org.ligi.passandroid.platform.AndroidPlatformActions
 import org.ligi.passandroid.platform.PassImageExporter
 import org.ligi.passandroid.platform.createDownload
 import org.ligi.passandroid.platform.exportLabels
@@ -373,6 +376,42 @@ class PassPartExportTest {
         val pages = List(DocumentImportProcessor.pdfPageCount(pdf)) { DocumentImportProcessor.renderPdfPage(pdf, it, 1600)!! }
         assertThat(pages.map { page -> DocumentImportProcessor.locateCodes(page, 0) {}.map { it.message }.distinct() })
             .containsExactlyElementsOf(TICKETS.map(::listOf))
+    }
+
+    @Test
+    fun sharingSeparatePartsGivesOneFileForEachCode() {
+        val stored = stored("part-shared-images", TICKETS)
+        stored.writeDocument(TICKETS.map(::listOf))
+        val parts: Map<PassPart, PassUiModel> = TICKETS.indices.associate {
+            val part = stored.code(it)
+            part to PassUiModel.from(runBlocking { stored.repository.passPart(stored.pass.id, part).getOrThrow() })
+        }
+        var chooser: Intent? = null
+        val actions = AndroidPlatformActions(object : ContextWrapper(context) {
+            override fun startActivity(intent: Intent) {
+                chooser = intent
+            }
+        })
+
+        listOf(PassExportFormat.PNG, PassExportFormat.PDF).forEach { format ->
+            val options = PassExportTemplate.TICKET.defaultOptions.copy(opaqueBackground = true, format = format)
+            actions.shareExport(parts, PassExportRequest(PassExportTemplate.TICKET, options))
+
+            val send = chooser!!.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
+            val uris = send.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)!!
+            assertThat(uris.map { it.lastPathSegment }.toSet()).hasSize(TICKETS.size)
+            val codes = uris.map { uri ->
+                val image = if (format == PassExportFormat.PNG) {
+                    context.contentResolver.openInputStream(uri)!!.use(BitmapFactory::decodeStream)
+                } else {
+                    val pdf = File(context.cacheDir, "shared-part.pdf")
+                    context.contentResolver.openInputStream(uri)!!.use { input -> pdf.outputStream().use(input::copyTo) }
+                    DocumentImportProcessor.renderPdfPage(pdf, 0, 1600)!!
+                }
+                DocumentImportProcessor.locateCodes(image, 0) {}.map { it.message }.distinct()
+            }
+            assertThat(codes).containsExactlyElementsOf(TICKETS.map(::listOf))
+        }
     }
 
     @Test
