@@ -187,6 +187,24 @@ class CodeScannerTest {
     }
 
     @Test
+    fun equalDenseQrCodesCloseToEachOtherStayTwoCodes() {
+        val message = "https://tickets.example.com/validate?order=1234567890&seat=A12&token=".padEnd(200, 'x')
+
+        listOf(20, 60, 100).forEach { gap ->
+            val codes = listOf(100, 600 + gap).map { Drawn(message, BarcodeFormat.QR_CODE, it, 400, 500) }
+            val page = page(*codes.toTypedArray(), width = 1600, height = 2264)
+
+            val found = CodeScanner.scan(page, 0, true).sortedBy { it.bounds.left }
+
+            assertThat(found).describedAs("gap $gap").hasSize(2)
+            found.zip(codes).forEach { (code, drawn) ->
+                assertThat(code.bounds.left).describedAs("gap $gap").isCloseTo(drawn.bounds(page).left, offset(0.01f))
+                assertThat(code.bounds.right).describedAs("gap $gap").isCloseTo(drawn.bounds(page).right, offset(0.01f))
+            }
+        }
+    }
+
+    @Test
     fun aCancelledScanStops() {
         var checks = 0
 

@@ -114,7 +114,7 @@ internal object CodeScanner {
             val rect = place(codeRect(format, result, scanned))
             val bounds = CodeGeometry.normalize(rect, image.width, image.height)
             // Two results for one place are the same code.
-            if (found.none { it.format == format && it.message == result.text && it.bounds.intersects(bounds) }) {
+            if (found.none { it.format == format && it.message == result.text && it.bounds.samePlace(bounds) }) {
                 found += LocatedCode(format, result.text, pageIndex, bounds)
             }
         }
@@ -191,14 +191,18 @@ internal object CodeScanner {
 
     private fun PixelRect.movedBy(x: Int, y: Int) = PixelRect(left + x, top + y, right + x, bottom + y)
 
-    private fun NormalizedRect.intersects(other: NormalizedRect) =
-        left < other.right && other.left < right && top < other.bottom && other.top < bottom
+    /** Two results are one code if one rectangle holds the center of the other. */
+    private fun NormalizedRect.samePlace(other: NormalizedRect) = holdsCenterOf(other) || other.holdsCenterOf(this)
+
+    private fun NormalizedRect.holdsCenterOf(other: NormalizedRect) =
+        (other.left + other.right) / 2 in left..right && (other.top + other.bottom) / 2 in top..bottom
 
     private fun codeRect(format: PassBarCodeFormat, result: Result, image: () -> PixelImage): PixelRect {
         // PDF417 leaves the points of an unreadable guard empty.
         val points = result.resultPoints.filterNotNull().map { it.x to it.y }
         return when {
             points.isEmpty() -> image().let { PixelRect(0f, 0f, it.width.toFloat(), it.height.toFloat()) }
+            format == PassBarCodeFormat.QR_CODE -> image().let { CodeGeometry.qrRect(it.pixels, it.width, it.height, points) }
             format.isQuadratic() || format == PassBarCodeFormat.PDF_417 -> CodeGeometry.cornerRect(format, points)
             else -> barRect(image(), points)
         }

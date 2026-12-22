@@ -2,6 +2,8 @@ package org.ligi.passandroid.imports
 
 import org.ligi.passandroid.model.pass.PassBarCodeFormat
 import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.sqrt
 
 /** A rectangle in the pixels of an image or a view. */
 internal data class PixelRect(val left: Float, val top: Float, val right: Float, val bottom: Float)
@@ -12,6 +14,8 @@ internal object CodeGeometry {
     // A QR result holds the finder centers. They are 3.5 modules inside the edge of at least 21 modules.
     private const val QR_PADDING = 0.25f
     private const val CORNER_PADDING = 0.06f
+    // The half width of a finder pattern is at most a quarter of the side, plus room for the change after it.
+    private const val FINDER_REACH = 0.35f
     private const val MIN_SIZE = 0.05f
     private const val MIN_BAR_ASPECT = 0.15f
     private const val MAX_ROW_MISMATCH = 0.2f
@@ -26,6 +30,43 @@ internal object CodeGeometry {
         val dx = (right - left) * padding
         val dy = (bottom - top) * padding
         return PixelRect(left - dx, top - dy, right + dx, bottom + dy)
+    }
+
+    /**
+     * The rectangle of a QR code. The first three points are the centers of the finder patterns, and one of them
+     * is the top left one. The centers grow by the measured half width of a finder pattern, which is 3.5 modules.
+     */
+    fun qrRect(pixels: ByteArray, width: Int, height: Int, points: List<Pair<Float, Float>>): PixelRect {
+        val finders = points.take(3)
+        // The longest distance is the diagonal. A shorter one is a side, at least 14 modules.
+        val side = finders.flatMap { a -> finders.map { b -> hypot(a.first - b.first, a.second - b.second) } }
+            .maxOrNull()?.div(sqrt(2f)) ?: 0f
+        val halves = finders.flatMap { (x, y) ->
+            listOf(1 to 0, -1 to 0, 0 to 1, 0 to -1).mapNotNull { (dx, dy) ->
+                val line = (0..(side * FINDER_REACH).toInt()).map { step ->
+                    val column = (x.toInt() + dx * step).coerceIn(0, width - 1)
+                    val row = (y.toInt() + dy * step).coerceIn(0, height - 1)
+                    luminance(pixels[row * width + column])
+                }
+                finderEdge(line)
+            }
+        }.sorted()
+        if (halves.isEmpty()) return cornerRect(PassBarCodeFormat.QR_CODE, points)
+        val half = halves[halves.size / 2]
+        return PixelRect(
+            points.minOf { it.first } - half,
+            points.minOf { it.second } - half,
+            points.maxOf { it.first } + half,
+            points.maxOf { it.second } + half,
+        )
+    }
+
+    /** The distance from a finder center to its outer edge: the third change between dark and light. */
+    private fun finderEdge(line: List<Int>): Float? {
+        if (line.isEmpty()) return null
+        val threshold = (line.min() + line.max()) / 2
+        val changes = (1 until line.size).filter { (line[it] < threshold) != (line[it - 1] < threshold) }
+        return changes.getOrNull(2)?.toFloat()
     }
 
     /**
