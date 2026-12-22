@@ -22,10 +22,13 @@ class CodeScannerTest {
         width: Int,
         height: Int = width,
         val turn: Int = 0,
+        dark: Byte = BLACK,
+        light: Byte = WHITE,
     ) {
+        private val dark = dark
         private val matrix = MultiFormatWriter().encode(message, format, width, height, mapOf(EncodeHintType.MARGIN to 0))
         private val image = PixelImage(
-            ByteArray(matrix.width * matrix.height) { if (matrix[it % matrix.width, it / matrix.width]) BLACK else WHITE },
+            ByteArray(matrix.width * matrix.height) { if (matrix[it % matrix.width, it / matrix.width]) dark else light },
             matrix.width,
             matrix.height,
         ).turned(turn)
@@ -38,7 +41,7 @@ class CodeScannerTest {
 
         /** The area of the bars or modules on the page. */
         fun bounds(page: PixelImage): NormalizedRect {
-            val dark = image.pixels.indices.filter { image.pixels[it] == BLACK }
+            val dark = image.pixels.indices.filter { image.pixels[it] == this.dark }
             return NormalizedRect(
                 (x + dark.minOf { it % image.width }).toFloat() / page.width,
                 (y + dark.minOf { it / image.width }).toFloat() / page.height,
@@ -48,8 +51,8 @@ class CodeScannerTest {
         }
     }
 
-    private fun page(vararg codes: Drawn, width: Int = 800, height: Int = 1100): PixelImage {
-        val page = PixelImage(ByteArray(width * height) { WHITE }, width, height)
+    private fun page(vararg codes: Drawn, width: Int = 800, height: Int = 1100, background: Byte = WHITE): PixelImage {
+        val page = PixelImage(ByteArray(width * height) { background }, width, height)
         codes.forEach { it.draw(page) }
         return page
     }
@@ -169,6 +172,18 @@ class CodeScannerTest {
         }
 
         assertThat(missed).isEmpty()
+    }
+
+    @Test
+    fun aGreyAztecCodeAwayFromTheCenterIsFound() =
+        assertScan(true, Drawn("aztec-grey", BarcodeFormat.AZTEC, 60, 80, 110, dark = 140.toByte()))
+
+    @Test
+    fun anAztecCodeOnADarkPageIsFound() {
+        val aztec = Drawn("aztec-dark", BarcodeFormat.AZTEC, 60, 80, 220, dark = 20, light = 120)
+        val page = page(aztec, background = 120)
+
+        assertFinds(CodeScanner.scan(page, 0, true), page, aztec)
     }
 
     @Test

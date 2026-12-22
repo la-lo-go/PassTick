@@ -14,6 +14,9 @@ import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.multi.GenericMultipleBarcodeReader
 import org.ligi.passandroid.model.pass.PassBarCodeFormat
 
+/** The dynamic range below which ZXing sees a block as one tone. */
+private const val MIN_CONTRAST = 24
+
 /** The luminance of an image, row by row. A grey image needs a quarter of the memory of an ARGB image. */
 internal class PixelImage(val pixels: ByteArray, val width: Int, val height: Int) {
 
@@ -47,14 +50,16 @@ internal class PixelImage(val pixels: ByteArray, val width: Int, val height: Int
         return PixelImage(target, side, side)
     }
 
-    /** True if the square of [radius] around [x] and [y] holds dark and light pixels. */
+    /** True if the square of [radius] around [x] and [y] is not one plain tone. */
     fun hasContrast(x: Int, y: Int, radius: Int): Boolean {
-        var dark = false
-        var light = false
+        var lowest = 255
+        var highest = 0
         for (row in maxOf(y - radius, 0) until minOf(y + radius, height) step 2) {
             for (column in maxOf(x - radius, 0) until minOf(x + radius, width) step 2) {
-                if (pixels[row * width + column].toInt() and 0xFF < 128) dark = true else light = true
-                if (dark && light) return true
+                val level = pixels[row * width + column].toInt() and 0xFF
+                lowest = minOf(lowest, level)
+                highest = maxOf(highest, level)
+                if (highest - lowest > MIN_CONTRAST) return true
             }
         }
         return false
