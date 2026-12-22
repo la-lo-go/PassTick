@@ -110,20 +110,26 @@ internal object CodeScanner {
                 found += LocatedCode(format, result.text, pageIndex, bounds)
             }
         }
+        scanTurns(image, checkCancelled, ::add)
+        if (tiles) scanWindows(image, checkCancelled, ::add)
+        return found
+    }
+
+    /** The full image, upright and turned, with normal and inverted luminance. Only one turn is in memory. */
+    private fun scanTurns(
+        image: PixelImage,
+        checkCancelled: () -> Unit,
+        add: (Result, () -> PixelImage, (PixelRect) -> PixelRect) -> Unit,
+    ) {
         for (degrees in ROTATIONS) {
             checkCancelled()
             val turned = image.turned(degrees)
-            for (inverted in listOf(false, true)) {
-                val source = turned.source().let { if (inverted) it.invert() else it }
-                decode(source).forEach { result ->
-                    add(result, { if (inverted) turned.inverted() else turned }) {
-                        CodeGeometry.unrotate(it, degrees, image.width, image.height)
-                    }
-                }
+            fun addFrom(source: LuminanceSource, pixels: () -> PixelImage) = decode(source).forEach { result ->
+                add(result, pixels) { CodeGeometry.unrotate(it, degrees, image.width, image.height) }
             }
+            addFrom(turned.source(), { turned })
+            addFrom(turned.source().invert(), turned::inverted)
         }
-        if (tiles) scanWindows(image, checkCancelled, ::add)
-        return found
     }
 
     private fun scanWindows(
