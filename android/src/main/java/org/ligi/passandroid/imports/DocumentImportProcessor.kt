@@ -225,19 +225,13 @@ object DocumentImportProcessor {
             right = crop.right.coerceIn(0f, 1f),
             bottom = crop.bottom.coerceIn(0f, 1f),
         )
-        if (isFullFrame(clamped)) return bitmap
+        if (clamped.isFullFrame()) return bitmap
         if (!clamped.isValid()) return bitmap
         val x = (clamped.left * bitmap.width).toInt().coerceIn(0, bitmap.width - 1)
         val y = (clamped.top * bitmap.height).toInt().coerceIn(0, bitmap.height - 1)
         val width = (clamped.width * bitmap.width).toInt().coerceIn(1, bitmap.width - x)
         val height = (clamped.height * bitmap.height).toInt().coerceIn(1, bitmap.height - y)
         return Bitmap.createBitmap(bitmap, x, y, width, height)
-    }
-
-    private fun isFullFrame(rect: NormalizedRect): Boolean {
-        val coversWidth = rect.left <= 0.001f && rect.right >= 0.999f
-        val coversHeight = rect.top <= 0.001f && rect.bottom >= 0.999f
-        return coversWidth && coversHeight
     }
 
     fun pdfPageCount(file: File): Int = runCatching {

@@ -1,6 +1,8 @@
 package org.ligi.passandroid.repository
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.CoroutineDispatcher
@@ -18,6 +20,7 @@ import org.ligi.passandroid.imports.DocumentImportProcessor
 import org.ligi.passandroid.imports.ImportDraft
 import org.ligi.passandroid.imports.ImportEdits
 import org.ligi.passandroid.imports.ImportSource
+import org.ligi.passandroid.imports.NormalizedRect
 import org.ligi.passandroid.model.PassStore
 import org.ligi.passandroid.model.PassBitmapDefinitions
 import org.ligi.passandroid.model.pass.BarCode
@@ -133,6 +136,8 @@ data class PassUpdate(
     val artworkUpdates: List<PassArtworkUpdate> = emptyList(),
     /** Image kinds to delete. A replacement of the same kind wins over its removal. */
     val artworkRemovals: Set<PassArtworkKind> = emptySet(),
+    /** Crop per image. It applies to the replacement of that kind, or else to the stored image. */
+    val artworkCrops: Map<PassArtworkKind, NormalizedRect> = emptyMap(),
     val calendarTimeSpan: PassTimeSpanSnapshot? = null,
     val locations: List<PassLocationSnapshot> = emptyList(),
 )
@@ -406,7 +411,7 @@ class FilePassRepository(
         val pass = org.ligi.passandroid.model.pass.PassImpl(UUID.randomUUID().toString()).apply { app = APP }
         applyUpdate(pass, update)
         passStore.save(pass)
-        writeArtwork(pass.id, update.artworkUpdates)
+        writeArtwork(pass.id, update.artworkUpdates, update.artworkCrops)
         passStore.classifier.moveToTopic(pass, context.getString(R.string.topic_new))
         pass.toSnapshot(passStore.getPathForID(pass.id), context.getString(R.string.topic_new))
     }
@@ -416,8 +421,12 @@ class FilePassRepository(
             ?: error("Pass not found")
         applyUpdate(pass, update)
         passStore.save(pass)
-        removeArtwork(id, update.artworkRemovals - update.artworkUpdates.map(PassArtworkUpdate::kind).toSet())
-        writeArtwork(id, update.artworkUpdates)
+        val replaced = update.artworkUpdates.map(PassArtworkUpdate::kind).toSet()
+        val crops = update.artworkCrops.filterValues { !it.isFullFrame() }
+        removeArtwork(id, update.artworkRemovals - replaced)
+        writeArtwork(id, update.artworkUpdates, crops)
+        cropStoredArtwork(id, crops - replaced - update.artworkRemovals)
+        if (isStaleThumbnail(pass.importSource, update, crops.keys)) renewThumbnail(id)
         passStore.notifyChange()
     }
 
@@ -563,21 +572,69 @@ class FilePassRepository(
         pass.barCodes = codes.drop(1).toMutableList()
     }
 
-    private fun writeArtwork(id: String, updates: List<PassArtworkUpdate>) {
+    private fun writeArtwork(
+        id: String,
+        updates: List<PassArtworkUpdate>,
+        crops: Map<PassArtworkKind, NormalizedRect>,
+    ) {
         updates.forEach { artwork ->
-            val directory = passStore.getPathForID(id)
             val decoded = DocumentImportProcessor.decodeNormalizedBitmap(context, artwork.uri)
                 ?: error("Cannot decode the selected image")
+            val cropped = DocumentImportProcessor.crop(decoded, crops[artwork.kind] ?: NormalizedRect.Full)
             val bitmap = if (artwork.kind == PassArtworkKind.THUMBNAIL) {
-                DocumentImportProcessor.scaleToMaxDimension(decoded, THUMBNAIL_MAX_DIMENSION)
+                DocumentImportProcessor.scaleToMaxDimension(cropped, THUMBNAIL_MAX_DIMENSION)
             } else {
-                decoded
+                cropped
             }
-            // A stale density variant outranks the replacement in bestArtworkFile.
-            staleArtworkFiles(directory, artwork.kind).forEach { it.delete() }
-            File(directory, artwork.kind.fileName + PassImpl.FILETYPE_IMAGES)
-                .writeBytes(DocumentImportProcessor.encodePng(bitmap))
+            replaceArtwork(passStore.getPathForID(id), artwork.kind, PassImpl.FILETYPE_IMAGES, bitmap)
         }
+    }
+
+    /** Crops the file that the user interface shows, and keeps its type. */
+    private fun cropStoredArtwork(id: String, crops: Map<PassArtworkKind, NormalizedRect>) {
+        val directory = passStore.getPathForID(id)
+        crops.forEach { (kind, crop) ->
+            val file = bestArtworkFile(directory, kind) ?: return@forEach
+            val image = BitmapFactory.decodeFile(file.path) ?: error("Cannot decode the stored image")
+            replaceArtwork(directory, kind, ".${file.extension}", DocumentImportProcessor.crop(image, crop))
+        }
+    }
+
+    /** The thumbnail of a photo pass is a small copy of its strip, unless the user changes it. */
+    private fun isStaleThumbnail(source: ImportSource?, update: PassUpdate, cropped: Set<PassArtworkKind>): Boolean {
+        val changed = update.artworkUpdates.map(PassArtworkUpdate::kind) + update.artworkRemovals + cropped
+        val isPhoto = source == ImportSource.IMAGE || source == ImportSource.CAMERA
+        return isPhoto && PassArtworkKind.STRIP in cropped && PassArtworkKind.THUMBNAIL !in changed
+    }
+
+    private fun renewThumbnail(id: String) {
+        val directory = passStore.getPathForID(id)
+        if (bestArtworkFile(directory, PassArtworkKind.THUMBNAIL) == null) return
+        val strip = bestArtworkFile(directory, PassArtworkKind.STRIP)
+            ?.let { BitmapFactory.decodeFile(it.path) }
+            ?: return
+        val thumbnail = DocumentImportProcessor.scaleToMaxDimension(strip, THUMBNAIL_MAX_DIMENSION)
+        replaceArtwork(directory, PassArtworkKind.THUMBNAIL, PassImpl.FILETYPE_IMAGES, thumbnail)
+    }
+
+    /** Writes a temporary file first, so a failure keeps the old image. */
+    private fun replaceArtwork(directory: File, kind: PassArtworkKind, extension: String, bitmap: Bitmap) {
+        val target = File(directory, kind.fileName + extension)
+        val temporary = File(directory, target.name + ".tmp")
+        try {
+            temporary.writeBytes(
+                if (extension == PassImpl.FILETYPE_IMAGES_JPEG) {
+                    DocumentImportProcessor.encodeJpeg(bitmap)
+                } else {
+                    DocumentImportProcessor.encodePng(bitmap)
+                },
+            )
+            check(temporary.renameTo(target)) { "Cannot replace the image" }
+        } finally {
+            temporary.delete()
+        }
+        // A stale density variant outranks the replacement in bestArtworkFile.
+        staleArtworkFiles(directory, kind).filter { it != target }.forEach { it.delete() }
     }
 
     private fun removeArtwork(id: String, kinds: Set<PassArtworkKind>) {
