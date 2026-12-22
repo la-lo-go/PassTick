@@ -94,8 +94,13 @@ internal object CodeLocationCache {
             val json = JSONObject().put("key", sourceKey).put("codes", array).put("pages", JSONArray(scan.scannedPages.toList()))
             // A reader never sees a half written file.
             val temporary = File.createTempFile(file.name, null, file.parentFile)
-            temporary.writeText(json.toString())
-            Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            try {
+                temporary.writeText(json.toString())
+                Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } finally {
+                // After the move there is nothing to delete.
+                temporary.delete()
+            }
         }
     }
 }

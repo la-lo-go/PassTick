@@ -12,7 +12,8 @@ import java.io.File
 /**
  * Failures covered: lost data, stale source, damaged file, unknown format, missing file and directory, a failed
  * page that looks empty or counts as scanned, pages above the limit, an entry for a deleted pass, pages that
- * arrive only at the end, finished pages that are lost when the scan stops, a result for an old source.
+ * arrive only at the end, finished pages that are lost when the scan stops, a result for an old source, a temporary
+ * file that stays after a failed write.
  */
 class CodeLocationCacheTest {
 
@@ -107,6 +108,16 @@ class CodeLocationCacheTest {
 
         assertThat(scan.isFailure).isTrue()
         assertThat(file).doesNotExist()
+    }
+
+    @Test
+    fun aFailedWriteLeavesNoTemporaryFile() {
+        val file = folder.newFolder("entry.json")
+        File(file, "blocks the move").createNewFile()
+
+        CodeLocationCache.write(file, "key", codes)
+
+        assertThat(folder.root.list()).containsExactly("entry.json")
     }
 
     @Test
