@@ -19,6 +19,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import org.ligi.passandroid.R
 import org.ligi.passandroid.Tracker
+import org.ligi.passandroid.export.PassPart
+import org.ligi.passandroid.export.planPart
 import org.ligi.passandroid.imports.CodeLocationCache
 import org.ligi.passandroid.functions.fromURI
 import org.ligi.passandroid.functions.APP
@@ -66,6 +68,7 @@ private const val IMPORT_CACHE_DIR = "import"
 private const val ARCHIVE_RESTORE_CACHE_DIR = "restore"
 private const val PAGE_ZERO_FILE_NAME = "page0.png"
 private const val CODE_LOCATION_CACHE_DIR = "code-locations"
+private const val PART_CACHE_DIR = "parts"
 internal const val THUMBNAIL_MAX_DIMENSION = 384
 private val STRIP_ARTWORK_FILE_NAMES = listOf(
     PassBitmapDefinitions.BITMAP_STRIP + org.ligi.passandroid.model.pass.PassImpl.FILETYPE_IMAGES,
@@ -180,6 +183,11 @@ interface PassRepository {
      */
     fun codeScans(id: String): Flow<CodeScan>
 
+    /**
+     * The content of [part] of the pass. A part other than the whole pass has a new id and holds no other ticket.
+     */
+    suspend fun passPart(id: String, part: PassPart): Result<PassSnapshot>
+
     suspend fun create(update: PassUpdate): PassSnapshot
 
     suspend fun update(id: String, update: PassUpdate)
@@ -216,7 +224,8 @@ interface PassRepository {
 
     suspend fun emptyTrash()
 
-    suspend fun export(id: String, destination: Uri): Result<Unit>
+    /** Writes [part] of the pass as a pass file to [destination]. */
+    suspend fun export(id: String, destination: Uri, part: PassPart = PassPart.Whole): Result<Unit>
 
     /** Writes every pass and the metadata files to [destination] and returns the pass count. */
     suspend fun exportArchive(destination: Uri): Result<Int>
@@ -224,7 +233,7 @@ interface PassRepository {
     /** Merges the archive into the store. An existing pass id is skipped and counted. */
     suspend fun importArchive(source: Uri): Result<ArchiveRestoreSummary>
 
-    suspend fun prepareShare(id: String): Result<Uri>
+    suspend fun prepareShare(id: String, part: PassPart = PassPart.Whole): Result<Uri>
 }
 
 class FilePassRepository(
@@ -473,6 +482,50 @@ class FilePassRepository(
     private fun codeLocationCacheFile(id: String) = File(File(context.cacheDir, CODE_LOCATION_CACHE_DIR), "$id.json")
 
     private fun stagingDirectory(draftId: String) = File(File(context.cacheDir, IMPORT_CACHE_DIR), draftId)
+
+    override suspend fun passPart(id: String, part: PassPart): Result<PassSnapshot> = withContext(ioDispatcher) {
+        runCatching { if (part == PassPart.Whole) storedSnapshot(id) else buildPart(id, part).pass }
+    }
+
+    private fun storedSnapshot(id: String): PassSnapshot {
+        val pass = checkNotNull(passStore.getPassbookForId(id)) { "Pass not found" }
+        return pass.toSnapshot(
+            passStore.getPathForID(id),
+            DEFAULT_PASS_CATEGORY_ID,
+            preferredArtworkKind = metadataStore.preferredArtwork(id),
+            notes = metadataStore.notes(id),
+        )
+    }
+
+    private suspend fun buildPart(id: String, part: PassPart): PartContent {
+        val source = storedSnapshot(id)
+        // A failed scan leaves the document out of a code part.
+        val scan = if (source.isImportedDocument) locateCodes(id).getOrNull() else null
+        val codes = source.barcodes.filter { it.format != null && !it.message.isNullOrBlank() }
+        val plan = planPart(part, codes, source.isImportedDocument, scan)
+        val page = plan.page?.let { loadPartPage(passStore.getPathForID(id), it) }
+        return partContent(source, plan, page)
+    }
+
+    /** Zips [part] of the pass into [target]. The whole pass is the pass directory; a part is built from new files. */
+    private suspend fun writePassFile(id: String, part: PassPart, target: File) {
+        if (part == PassPart.Whole) return zip(passStore.getPathForID(id), target)
+        val content = buildPart(id, part)
+        val source = passStore.getPassbookForId(id) as? PassImpl ?: error("Pass not found")
+        val staging = File(context.cacheDir, "$PART_CACHE_DIR/${content.pass.id}").apply { mkdirs() }
+        try {
+            writePartDirectory(staging, copyOf(source, content.pass.id), content)
+            zip(staging, target)
+        } finally {
+            staging.deleteRecursively()
+        }
+    }
+
+    private fun zip(directory: File, target: File) {
+        val exporter = PassExporter(directory, target)
+        exporter.export()
+        exporter.exception?.let { throw it }
+    }
 
     override suspend fun create(update: PassUpdate): PassSnapshot = withContext(ioDispatcher) {
         val pass = org.ligi.passandroid.model.pass.PassImpl(UUID.randomUUID().toString()).apply { app = APP }
@@ -755,13 +808,11 @@ class FilePassRepository(
 
     private fun trashedSnapshots() = snapshot().filter(PassSnapshot::isTrashed)
 
-    override suspend fun export(id: String, destination: Uri): Result<Unit> = withContext(ioDispatcher) {
+    override suspend fun export(id: String, destination: Uri, part: PassPart): Result<Unit> = withContext(ioDispatcher) {
         runCatching {
             val target = File.createTempFile("pass-export-", ".espass", context.cacheDir)
             try {
-                val exporter = PassExporter(passStore.getPathForID(id), target)
-                exporter.export()
-                exporter.exception?.let { throw it }
+                writePassFile(id, part, target)
                 context.contentResolver.openOutputStream(destination)?.use { output ->
                     target.inputStream().use { it.copyTo(output) }
                 } ?: error("Cannot open the export destination")
@@ -870,18 +921,16 @@ class FilePassRepository(
         }
     }.getOrDefault(emptyMap())
 
-    override suspend fun prepareShare(id: String): Result<Uri> = withContext(ioDispatcher) {
+    override suspend fun prepareShare(id: String, part: PassPart): Result<Uri> = withContext(ioDispatcher) {
         runCatching {
-            val directory = passStore.getPathForID(id)
-            val original = File(directory, ORIGINAL_SOURCE_FILE_NAME)
-            val target = if (original.isFile) {
-                original
-            } else {
-                File(context.cacheDir, "share/$id.espass").also { file ->
-                    val exporter = PassExporter(directory, file)
-                    exporter.export()
-                    exporter.exception?.let { throw it }
+            val original = File(passStore.getPathForID(id), ORIGINAL_SOURCE_FILE_NAME)
+            val target = when {
+                part != PassPart.Whole -> {
+                    val name = context.partFileName(storedSnapshot(id).description, part)
+                    File(context.cacheDir, "share/$id/$name.espass").also { writePassFile(id, part, it) }
                 }
+                original.isFile -> original
+                else -> File(context.cacheDir, "share/$id.espass").also { writePassFile(id, part, it) }
             }
             FileProvider.getUriForFile(context, context.getString(R.string.authority_fileprovider), target)
         }
@@ -1026,4 +1075,6 @@ private fun ByteArray.readPositiveInt(offset: Int): Int? {
 }
 
 private val PNG_SIGNATURE = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+
+internal fun ByteArray.isPng(): Boolean = size > PNG_SIGNATURE.size && copyOf(PNG_SIGNATURE.size).contentEquals(PNG_SIGNATURE)
 private val PNG_IHDR = byteArrayOf(0x49, 0x48, 0x44, 0x52)

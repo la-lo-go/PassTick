@@ -1,0 +1,279 @@
+package org.ligi.passandroid.repository
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Rect
+import android.graphics.pdf.PdfDocument
+import android.net.Uri
+import androidx.test.platform.app.InstrumentationRegistry
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.MultiFormatWriter
+import kotlinx.coroutines.runBlocking
+import net.lingala.zip4j.ZipFile
+import org.assertj.core.api.Assertions.assertThat
+import org.junit.Test
+import org.ligi.passandroid.TestApp
+import org.ligi.passandroid.export.PassPart
+import org.ligi.passandroid.imports.DocumentImportProcessor
+import org.ligi.passandroid.imports.ImportSource
+import org.ligi.passandroid.injections.FixedPassListPassStore
+import org.ligi.passandroid.model.AndroidFileSystemPassStore
+import org.ligi.passandroid.model.createPassMoshi
+import org.ligi.passandroid.model.pass.BarCode
+import org.ligi.passandroid.model.pass.PassBarCodeFormat
+import org.ligi.passandroid.model.pass.PassImpl
+import java.io.File
+
+/** A part of a pass goes to another person, so these tests read every file of the part. */
+class PassPartExportTest {
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val moshi = createPassMoshi()
+
+    private class Stored(val repository: FilePassRepository, val directory: File, val pass: PassImpl)
+
+    private fun stored(
+        name: String,
+        messages: List<String>,
+        source: ImportSource? = ImportSource.PDF,
+    ): Stored {
+        val directory = File(context.cacheDir, name).apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        File(context.cacheDir, "code-locations/$name.json").delete()
+        val pass = PassImpl(name).apply {
+            description = "Concert"
+            importSource = source
+            documentPageCount = if (source == null) 0 else messages.size
+            serial = "serial-of-the-original"
+            passIdent = "ident-of-the-original"
+            authToken = "token-of-the-original"
+            webServiceURL = "https://example.invalid/original"
+            val codes = messages.map { BarCode(PassBarCodeFormat.QR_CODE, it) }
+            barCode = codes.firstOrNull()
+            barCodes = codes.drop(1).toMutableList()
+        }
+        File(directory, "main.json").writeText(moshi.adapter(PassImpl::class.java).toJson(pass))
+        val store = FixedPassListPassStore(listOf(pass)).apply { pathForId = directory }
+        return Stored(FilePassRepository(context, store, TestApp.tracker), directory, pass)
+    }
+
+    private fun drawCodes(canvas: Canvas, messages: List<String>) = messages.forEachIndexed { index, message ->
+        val matrix = MultiFormatWriter().encode(message, BarcodeFormat.QR_CODE, CODE_SIZE, CODE_SIZE)
+        val pixels = IntArray(CODE_SIZE * CODE_SIZE) { if (matrix[it % CODE_SIZE, it / CODE_SIZE]) Color.BLACK else Color.WHITE }
+        val bitmap = Bitmap.createBitmap(pixels, CODE_SIZE, CODE_SIZE, Bitmap.Config.ARGB_8888)
+        val top = 80 + index * (CODE_SIZE + 80)
+        canvas.drawBitmap(bitmap, null, Rect(180, top, 180 + CODE_SIZE, top + CODE_SIZE), null)
+    }
+
+    /** A document and the images that the import makes of its first page. */
+    private fun Stored.writeDocument(pages: List<List<String>>) {
+        val document = PdfDocument()
+        pages.forEachIndexed { index, messages ->
+            val page = document.startPage(PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, index + 1).create())
+            drawCodes(page.canvas, messages)
+            document.finishPage(page)
+        }
+        val pdf = File(directory, "source.pdf")
+        pdf.outputStream().use(document::writeTo)
+        document.close()
+        val pageZero = DocumentImportProcessor.renderPdfPage(pdf, 0, PAGE_WIDTH)!!
+        File(directory, "strip.png").writeBytes(DocumentImportProcessor.encodePng(pageZero))
+        File(directory, "thumbnail.png").writeBytes(DocumentImportProcessor.encodePng(pageZero))
+        File(directory, "source.pkpass").writeText("every ticket")
+        File(directory, "notes.txt").writeText("not a pass file")
+    }
+
+    /** Writes a part as a pass file and returns its unpacked directory. */
+    private fun Stored.export(part: PassPart): File {
+        val archive = File(context.cacheDir, "part.espass").apply { delete() }
+        runBlocking { repository.export(pass.id, Uri.fromFile(archive), part).getOrThrow() }
+        return File(context.cacheDir, "part-unpacked-${pass.id}").apply {
+            deleteRecursively()
+            ZipFile(archive).extractAll(path)
+        }
+    }
+
+    private fun File.fileNames() = list().orEmpty().toList()
+
+    private fun File.readPass() = moshi.adapter(PassImpl::class.java).fromJson(File(this, "main.json").readText())!!
+
+    private fun PassImpl.messages() = (listOfNotNull(barCode) + barCodes).map { it.message }
+
+    private fun File.images(): List<Bitmap> = listFiles().orEmpty()
+        .filter { it.extension == "png" || it.extension == "jpg" }
+        .map { BitmapFactory.decodeFile(it.path) }
+
+    private fun File.documentPages(): List<Bitmap> {
+        val pdf = File(this, "source.pdf")
+        if (!pdf.isFile) return emptyList()
+        return List(DocumentImportProcessor.pdfPageCount(pdf)) { DocumentImportProcessor.renderPdfPage(pdf, it, 1600)!! }
+    }
+
+    /** Every code in every image and document page of a part. */
+    private fun File.visibleCodes(): Set<String> = (images() + documentPages())
+        .flatMap { DocumentImportProcessor.locateCodes(it, 0) {} }
+        .map { it.message }
+        .toSet()
+
+    @Test
+    fun aCodePartHoldsOnlyThePageOfThatCode() {
+        val stored = stored("part-code", TICKETS)
+        stored.writeDocument(TICKETS.map(::listOf))
+
+        val part = stored.export(PassPart.Code(1))
+
+        assertThat(part.fileNames()).containsExactlyInAnyOrder("main.json", "source.pdf", "strip.png", "thumbnail.png")
+        assertThat(part.documentPages()).hasSize(1)
+        assertThat(part.visibleCodes()).containsExactly("ticket-two")
+        val pass = part.readPass()
+        assertThat(pass.messages()).containsExactly("ticket-two")
+        assertThat(pass.documentPageCount).isEqualTo(1)
+        assertThat(pass.id).isNotEqualTo(stored.pass.id)
+        assertThat(listOf(pass.serial, pass.passIdent, pass.authToken, pass.webServiceURL)).containsOnlyNulls()
+        assertThat(File(part, "main.json").readText()).doesNotContain("ticket-one", "ticket-three", "of-the-original")
+    }
+
+    @Test
+    fun theFileOfACodePartOpensAsAPassWithOneCodeAndOnePage() {
+        val stored = stored("part-open", TICKETS)
+        stored.writeDocument(TICKETS.map(::listOf))
+        // The import reads content URIs only.
+        val archive = runBlocking { stored.repository.prepareShare(stored.pass.id, PassPart.Code(1)).getOrThrow() }
+        val store = AndroidFileSystemPassStore(context, moshi)
+        val repository = FilePassRepository(context, store, TestApp.tracker)
+
+        val opened = runBlocking { repository.import(archive).getOrThrow() }
+        try {
+            assertThat(opened.barcodes.map { it.message }).containsExactly("ticket-two")
+            assertThat(opened.documentPageCount).isEqualTo(1)
+            assertThat(opened.hasDocument).isTrue()
+            val page = runBlocking { repository.renderDocumentPage(opened.id, 0, 1600).getOrThrow() }
+            val codes = DocumentImportProcessor.locateCodes(BitmapFactory.decodeByteArray(page, 0, page.size), 0) {}
+            assertThat(codes.map { it.message }).containsExactly("ticket-two")
+        } finally {
+            runBlocking { repository.delete(opened.id) }
+        }
+    }
+
+    @Test
+    fun aPageWithTwoCodesStaysOutOfACodePart() {
+        val stored = stored("part-shared-page", listOf("ticket-one", "ticket-two"))
+        stored.writeDocument(listOf(listOf("ticket-one", "ticket-two")))
+
+        val part = stored.export(PassPart.Code(0))
+
+        assertThat(part.fileNames()).containsExactly("main.json")
+        assertThat(part.readPass().messages()).containsExactly("ticket-one")
+        assertThat(part.readPass().importSource).isNull()
+    }
+
+    @Test
+    fun theUserCanLeaveThePageOutOfACodePart() {
+        val stored = stored("part-switch-off", TICKETS)
+        stored.writeDocument(TICKETS.map(::listOf))
+
+        val part = stored.export(PassPart.Code(1, includePage = false))
+
+        assertThat(part.fileNames()).containsExactly("main.json")
+        assertThat(part.readPass().messages()).containsExactly("ticket-two")
+    }
+
+    @Test
+    fun aCodeWithoutAPageExportsWithoutTheDocument() {
+        val stored = stored("part-no-page", listOf("ticket-one", "typed-by-hand"))
+        stored.writeDocument(listOf(listOf("ticket-one")))
+
+        val part = stored.export(PassPart.Code(1))
+
+        assertThat(part.fileNames()).containsExactly("main.json")
+        assertThat(part.readPass().messages()).containsExactly("typed-by-hand")
+    }
+
+    @Test
+    fun aPagePartHoldsThePageAndItsCodes() {
+        val stored = stored("part-page", TICKETS)
+        stored.writeDocument(listOf(listOf("ticket-one", "ticket-two"), emptyList(), listOf("ticket-three")))
+
+        val first = stored.export(PassPart.Page(0))
+        assertThat(first.readPass().messages()).containsExactly("ticket-one", "ticket-two")
+        assertThat(first.visibleCodes()).containsExactlyInAnyOrder("ticket-one", "ticket-two")
+        val empty = stored.export(PassPart.Page(1))
+        assertThat(empty.readPass().messages()).isEmpty()
+        assertThat(empty.documentPages()).hasSize(1)
+        assertThat(empty.visibleCodes()).isEmpty()
+    }
+
+    @Test
+    fun aPhotoWithTwoCodesStaysOutAndAPhotoWithOneCodeStays() {
+        listOf(listOf("ticket-one", "ticket-two"), listOf("ticket-one")).forEach { onPhoto ->
+            val stored = stored("part-photo-${onPhoto.size}", listOf("ticket-one", "ticket-two"), ImportSource.IMAGE)
+            val photo = Bitmap.createBitmap(PAGE_WIDTH, PAGE_HEIGHT, Bitmap.Config.ARGB_8888)
+            photo.eraseColor(Color.WHITE)
+            drawCodes(Canvas(photo), onPhoto)
+            File(stored.directory, "strip.jpg").writeBytes(DocumentImportProcessor.encodeJpeg(photo))
+
+            val part = stored.export(PassPart.Code(0))
+
+            if (onPhoto.size > 1) {
+                assertThat(part.fileNames()).containsExactly("main.json")
+            } else {
+                assertThat(part.fileNames()).containsExactlyInAnyOrder("main.json", "strip.jpg", "thumbnail.png")
+                assertThat(part.visibleCodes()).containsExactly("ticket-one")
+            }
+        }
+    }
+
+    @Test
+    fun aPassThatIsNotADocumentKeepsItsIssuerImages() {
+        val stored = stored("part-issuer", listOf("ticket-one", "ticket-two"), source = null)
+        val image = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        listOf("icon@2x.png", "logo.png", "strip.png", "thumbnail.png").forEach {
+            File(stored.directory, it).writeBytes(DocumentImportProcessor.encodePng(image))
+        }
+        listOf("pass.json", "manifest.json", "signature", "source.pkpass").forEach {
+            File(stored.directory, it).writeText("ticket-two")
+        }
+
+        val part = stored.export(PassPart.Code(0))
+
+        assertThat(part.fileNames())
+            .containsExactlyInAnyOrder("main.json", "icon.png", "logo.png", "strip.png", "thumbnail.png")
+    }
+
+    @Test
+    fun theWholePassExportIsThePassDirectory() {
+        val stored = stored("part-whole", TICKETS)
+        stored.writeDocument(TICKETS.map(::listOf))
+
+        val whole = stored.export(PassPart.Whole)
+
+        assertThat(whole.fileNames()).containsExactlyInAnyOrderElementsOf(stored.directory.fileNames())
+    }
+
+    @Test
+    fun separateFilesHaveDifferentNamesAndCodes() {
+        val stored = stored("part-separate", TICKETS)
+        stored.writeDocument(TICKETS.map(::listOf))
+
+        val files = TICKETS.indices.map {
+            val uri = runBlocking { stored.repository.prepareShare(stored.pass.id, PassPart.Code(it)).getOrThrow() }
+            val archive = File(context.cacheDir, "share/${stored.pass.id}/${uri.lastPathSegment}")
+            val unpacked = File(context.cacheDir, "part-separate-$it").apply { deleteRecursively() }
+            ZipFile(archive).extractAll(unpacked.path)
+            uri.lastPathSegment to unpacked.readPass().messages()
+        }
+
+        assertThat(files.map { it.first }).containsExactly("Concert Code 1.espass", "Concert Code 2.espass", "Concert Code 3.espass")
+        assertThat(files.map { it.second }).containsExactly(listOf("ticket-one"), listOf("ticket-two"), listOf("ticket-three"))
+    }
+
+    private companion object {
+        const val PAGE_WIDTH = 600
+        const val PAGE_HEIGHT = 850
+        const val CODE_SIZE = 240
+        val TICKETS = listOf("ticket-one", "ticket-two", "ticket-three")
+    }
+}

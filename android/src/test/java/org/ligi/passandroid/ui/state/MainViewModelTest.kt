@@ -47,6 +47,7 @@ import org.ligi.passandroid.repository.ThemeMode
 import org.ligi.passandroid.repository.PassCategory
 import org.ligi.passandroid.repository.PassCategoryRole
 import org.ligi.passandroid.export.PassExportRequest
+import org.ligi.passandroid.export.PassPart
 import org.ligi.passandroid.repository.PassExportTemplate
 import org.ligi.passandroid.repository.PassImageExportOptions
 import org.threeten.bp.ZonedDateTime
@@ -1148,7 +1149,7 @@ private class FakePassRepository(initial: List<PassSnapshot>) : PassRepository {
         trashed.value = trashed.value.filterNot { it.id == id }
         return true
     }
-    override suspend fun export(id: String, destination: Uri): Result<Unit> {
+    override suspend fun export(id: String, destination: Uri, part: PassPart): Result<Unit> {
         exports += id to destination
         return Result.success(Unit)
     }
@@ -1160,7 +1161,8 @@ private class FakePassRepository(initial: List<PassSnapshot>) : PassRepository {
         importedArchives += source
         return Result.success(archiveRestoreSummary)
     }
-    override suspend fun prepareShare(id: String): Result<Uri> =
+    override suspend fun passPart(id: String, part: PassPart) = Result.success(snapshot("$id-$part", part.toString()))
+    override suspend fun prepareShare(id: String, part: PassPart): Result<Uri> =
         shareUri?.let { Result.success(it) } ?: Result.failure<Uri>(UnsupportedOperationException())
 }
 

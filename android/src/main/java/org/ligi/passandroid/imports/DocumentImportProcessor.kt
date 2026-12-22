@@ -25,6 +25,10 @@ object DocumentImportProcessor {
     const val MAX_DIMENSION = 2048
     const val MAX_DETECTION_PAGES = 40
     const val DETECTION_WIDTH_PX = 1600
+    private const val PRINT_DPI = 200f
+    private const val POINTS_PER_INCH = 72f
+    /** Limits the memory of a print image. An A4 page at 200 dpi stays below it. */
+    private const val PRINT_MAX_EDGE = 2400f
 
     private val DEFAULT_ACCENT_COLOR = 0xFF1A73E8.toInt()
 
@@ -230,9 +234,20 @@ object DocumentImportProcessor {
         }
     }.getOrDefault(0)
 
-    fun renderPdfPage(file: File, pageIndex: Int, targetWidthPx: Int): Bitmap? = try {
+    fun renderPdfPage(file: File, pageIndex: Int, targetWidthPx: Int): Bitmap? =
+        withPdfPage(file, pageIndex) { renderIntoBitmap(it, targetWidthPx) }
+
+    /** A page image at print quality, with the page size in points. */
+    fun renderPdfPageForPrint(file: File, pageIndex: Int): PrintPage? = withPdfPage(file, pageIndex) { page ->
+        val scale = minOf(PRINT_DPI / POINTS_PER_INCH, PRINT_MAX_EDGE / maxOf(page.width, page.height))
+        PrintPage(renderIntoBitmap(page, (page.width * scale).roundToInt()), page.width, page.height)
+    }
+
+    class PrintPage(val bitmap: Bitmap, val widthPt: Int, val heightPt: Int)
+
+    private fun <T> withPdfPage(file: File, pageIndex: Int, use: (PdfRenderer.Page) -> T): T? = try {
         ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
-            PdfRenderer(descriptor).use { renderer -> renderPage(renderer, pageIndex, targetWidthPx) }
+            PdfRenderer(descriptor).use { renderer -> renderer.usePage(pageIndex, use) }
         }
     } catch (error: OutOfMemoryError) {
         null
@@ -240,10 +255,8 @@ object DocumentImportProcessor {
         null
     }
 
-    private fun renderPage(renderer: PdfRenderer, pageIndex: Int, targetWidthPx: Int): Bitmap? {
-        if (pageIndex !in 0 until renderer.pageCount) return null
-        return renderer.openPage(pageIndex).use { page -> renderIntoBitmap(page, targetWidthPx) }
-    }
+    private fun <T> PdfRenderer.usePage(pageIndex: Int, use: (PdfRenderer.Page) -> T): T? =
+        if (pageIndex in 0 until pageCount) openPage(pageIndex).use(use) else null
 
     private fun renderIntoBitmap(page: PdfRenderer.Page, targetWidthPx: Int): Bitmap {
         val width = targetWidthPx.coerceAtLeast(1)

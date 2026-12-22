@@ -432,6 +432,8 @@
     <string name="export_created_by">Created by</string>
     <string name="export_footer">Exported with PassTick · %1$s</string>
     <string name="export_preview">Export preview</string>
+    <string name="export_part_code">Code %1$d</string>
+    <string name="export_part_page">Page %1$d</string>
     <string name="app_pdf_saved">PDF saved</string>
     <string name="home_no_matches_for_query">Try fewer or different words for "%1$s".</string>
     <string name="reminder_pass_reminder">Pass reminder</string>
