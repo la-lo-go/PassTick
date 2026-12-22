@@ -145,11 +145,13 @@ fun ExportImageScreen(
     )
     // The preview shows the first part. It is null while another part loads.
     val part = request.parts.first()
-    val loadedPart by produceState<Pair<PassPart, PassUiModel>?>(null, pass, part) {
+    // The model is null when the part cannot be built.
+    val loadedPart by produceState<Pair<PassPart, PassUiModel?>?>(null, pass, part) {
         value = null
-        if (pass != null && part != PassPart.Whole) value = partPass(pass.id, part)?.let { part to it }
+        if (pass != null && part != PassPart.Whole) value = part to partPass(pass.id, part)
     }
     val shown = if (part == PassPart.Whole) pass else loadedPart?.takeIf { it.first == part }?.second
+    val failed = part != PassPart.Whole && loadedPart?.first == part && shown == null
     val ready = canExport(request.parts, loaded.isLoaded) && shown != null
     Scaffold(
         topBar = {
@@ -163,7 +165,7 @@ fun ExportImageScreen(
             )
         },
         floatingActionButton = {
-            if (pass != null) ExportToolbar(request, isBusy || !ready, onAction)
+            if (pass != null && !failed) ExportToolbar(request, isBusy || !ready, onAction)
         },
     ) { padding ->
         if (pass == null) {
@@ -177,7 +179,11 @@ fun ExportImageScreen(
                 Column(Modifier.fillMaxSize()) {
                     Box(Modifier.fillMaxWidth().weight(1f).padding(12.dp), contentAlignment = Alignment.Center) {
                         // The key drops the image of the former part at once.
-                        if (shown == null) LoadingIndicator() else key(part) { ExportPreview(shown, request, Modifier.fillMaxSize()) }
+                        when {
+                            failed -> Text(stringResource(R.string.app_export_failed))
+                            shown == null -> LoadingIndicator()
+                            else -> key(part) { ExportPreview(shown, request, Modifier.fillMaxSize()) }
+                        }
                         if (request.parts.size > 1) FileCount(request.parts.size, Modifier.align(Alignment.BottomCenter))
                     }
                     ExportOptions(
