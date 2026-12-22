@@ -507,7 +507,7 @@ class FilePassRepository(
         val codes = source.barcodes.filter { it.format != null && !it.message.isNullOrBlank() }
         val plan = planPart(part, codes, source.followsPhotoRule, scan)
         val page = plan.page?.let { loadPartPage(passStore.getPathForID(id), it) }
-        return partContent(source, plan, page)
+        return partContent(source, plan, page, issuerImages(passStore.getPathForID(id)))
     }
 
     /** Zips [part] of the pass into [target]. The whole pass is the pass directory; a part is built from new files. */

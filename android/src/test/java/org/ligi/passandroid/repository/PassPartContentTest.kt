@@ -21,21 +21,36 @@ class PassPartContentTest {
             notes = "My friend has ticket-two",
             barcodes = listOf(own, other, PassBarcodeSnapshot(QR_CODE, "ticket-three", "")),
         )
-        return partContent(source, PartPlan(listOf(own), null), null).pass
+        return partContent(source, PartPlan(listOf(own), null), null, emptyList()).pass
     }
 
-    private fun artworkOfAPart(isAppMade: Boolean): List<PassArtworkKind> {
-        val artwork = listOf(PassArtworkKind.ICON, PassArtworkKind.STRIP, PassArtworkKind.THUMBNAIL)
-            .map { PassArtworkSnapshot(it, byteArrayOf(1)) }
+    private fun image(content: Int) = byteArrayOf(content.toByte())
+
+    private fun keptArtwork(isAppMade: Boolean, stored: Map<PassArtworkKind, Int>, issuer: List<Int>): List<PassArtworkKind> {
+        val artwork = stored.map { (kind, content) -> PassArtworkSnapshot(kind, image(content)) }
         val source = part().copy(barcodes = listOf(own), artwork = artwork, isAppMade = isAppMade)
-        return partContent(source, PartPlan(listOf(own), null), null).pass.artwork.map { it.kind }
+        return partContent(source, PartPlan(listOf(own), null), null, issuer.map(::image)).pass.artwork.map { it.kind }
+    }
+
+    private val stored = mapOf(PassArtworkKind.ICON to 1, PassArtworkKind.LOGO to 2, PassArtworkKind.FOOTER to 3)
+
+    @Test
+    fun aPassMadeInTheAppKeepsNoStoredImage() {
+        assertThat(keptArtwork(isAppMade = true, stored, issuer = listOf(1, 2, 3))).isEmpty()
     }
 
     @Test
-    fun theTicketImagesOfAPassMadeInTheAppFollowThePhotoRule() {
-        assertThat(artworkOfAPart(isAppMade = true)).containsExactly(PassArtworkKind.ICON)
-        assertThat(artworkOfAPart(isAppMade = false))
-            .containsExactly(PassArtworkKind.ICON, PassArtworkKind.STRIP, PassArtworkKind.THUMBNAIL)
+    fun aReplacedImageOfAnIssuerPassIsLeftOut() {
+        val replaced = stored + (PassArtworkKind.STRIP to 9)
+
+        assertThat(keptArtwork(isAppMade = false, replaced, issuer = listOf(1, 3, 4)))
+            .containsExactly(PassArtworkKind.ICON, PassArtworkKind.FOOTER)
+        assertThat(keptArtwork(isAppMade = false, replaced, issuer = emptyList())).isEmpty()
+    }
+
+    @Test
+    fun anUnchangedIssuerPassKeepsItsImages() {
+        assertThat(keptArtwork(isAppMade = false, stored, issuer = listOf(3, 2, 1))).containsExactlyElementsOf(stored.keys)
     }
 
     @Test

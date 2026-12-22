@@ -10,6 +10,7 @@ import android.graphics.Rect
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.provider.MediaStore
+import androidx.core.content.FileProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.MultiFormatWriter
@@ -18,6 +19,7 @@ import net.lingala.zip4j.ZipFile
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.Test
+import org.ligi.passandroid.R
 import org.ligi.passandroid.TestApp
 import org.ligi.passandroid.export.PassExportRequest
 import org.ligi.passandroid.export.PassPart
@@ -38,6 +40,8 @@ import org.ligi.passandroid.platform.createDownload
 import org.ligi.passandroid.platform.exportLabels
 import org.ligi.passandroid.ui.state.PassUiModel
 import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 /** A part of a pass goes to another person, so these tests read every file of the part. */
 class PassPartExportTest {
@@ -258,21 +262,72 @@ class PassPartExportTest {
         }
     }
 
-    @Test
-    fun aPassThatIsNotADocumentKeepsItsIssuerImages() {
-        val stored = stored("part-issuer", listOf("ticket-one", "ticket-two"), source = null)
+    private fun png(color: Int): ByteArray {
         val image = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
-        listOf("icon@2x.png", "logo.png", "strip.png", "thumbnail.png").forEach {
-            File(stored.directory, it).writeBytes(DocumentImportProcessor.encodePng(image))
-        }
-        listOf("pass.json", "manifest.json", "signature", "source.pkpass").forEach {
-            File(stored.directory, it).writeText("ticket-two")
-        }
+        image.eraseColor(color)
+        return DocumentImportProcessor.encodePng(image)
+    }
 
-        val part = stored.export(stored.code(0))
+    private fun writeArchive(name: String, entries: Map<String, ByteArray>): File {
+        val file = File(context.cacheDir, name)
+        ZipOutputStream(file.outputStream()).use { zip ->
+            entries.forEach { (entry, bytes) ->
+                zip.putNextEntry(ZipEntry(entry))
+                zip.write(bytes)
+            }
+        }
+        return file
+    }
 
-        assertThat(part.fileNames())
-            .containsExactlyInAnyOrder("main.json", "icon.png", "logo.png", "strip.png", "thumbnail.png")
+    @Test
+    fun aPassMadeInTheAppKeepsNoStoredImage() {
+        val stored = stored("part-app-images", listOf("ticket-one", "ticket-two"), source = null, app = APP)
+        val images = listOf("icon.png", "logo.png", "footer.png").associateWith { png(Color.RED) }
+        images.forEach { (name, bytes) -> File(stored.directory, name).writeBytes(bytes) }
+        writeArchive("app.zip", images).copyTo(File(stored.directory, "source.pkpass"), overwrite = true)
+
+        assertThat(stored.export(stored.code(0)).fileNames()).containsExactly("main.json")
+    }
+
+    /** Imports a .pkpass with one code, the way the user does. */
+    private fun importPkpass(repository: FilePassRepository, images: Map<String, ByteArray>): PassSnapshot {
+        val passJson = """{"description": "Concert", "eventTicket": {},
+            "barcode": {"format": "PKBarcodeFormatQR", "message": "ticket-one"}}"""
+        val entries = images + mapOf(
+            "pass.json" to passJson.toByteArray(),
+            "manifest.json" to """{"pass.json": "part-issuer-${System.nanoTime()}"}""".toByteArray(),
+        )
+        val archive = writeArchive("share/issuer.pkpass".also { File(context.cacheDir, "share").mkdirs() }, entries)
+        val uri = FileProvider.getUriForFile(context, context.getString(R.string.authority_fileprovider), archive)
+        return runBlocking { repository.import(uri).getOrThrow() }
+    }
+
+    @Test
+    fun anIssuerPassKeepsOnlyTheImagesThatTheIssuerMade() {
+        val store = AndroidFileSystemPassStore(context, moshi)
+        val repository = FilePassRepository(context, store, TestApp.tracker)
+        val images = mapOf("icon@2x.png" to png(Color.RED), "logo.png" to png(Color.GREEN), "strip.png" to png(Color.BLUE))
+        val opened = importPkpass(repository, images)
+        fun exported(): List<String> {
+            val archive = File(context.cacheDir, "part.espass").apply { delete() }
+            val part = PassPart.Code(0, PassBarCodeFormat.QR_CODE, "ticket-one")
+            runBlocking { repository.export(opened.id, Uri.fromFile(archive), part).getOrThrow() }
+            return ZipFile(archive).fileHeaders.map { it.fileName }
+        }
+        try {
+            assertThat(exported()).containsExactlyInAnyOrder("main.json", "icon.png", "logo.png", "strip.png")
+
+            val directory = store.getPathForID(opened.id)
+            File(directory, "strip.png").writeBytes(png(Color.BLACK))
+            (store.getPassbookForId(opened.id) as PassImpl).apply {
+                barCodes = mutableListOf(BarCode(PassBarCodeFormat.QR_CODE, "ticket-two"))
+                store.save(this)
+            }
+
+            assertThat(exported()).containsExactlyInAnyOrder("main.json", "icon.png", "logo.png")
+        } finally {
+            runBlocking { repository.delete(opened.id) }
+        }
     }
 
     @Test

@@ -45,9 +45,10 @@ The export draws a white card with the fields as a plain list. The labels are fi
 
 A pass can hold the tickets of several persons. A part is the whole pass, one code, or one PDF page. All exports use the same part content.
 
-- One code: the pass data with only this code. The page of the code is available only when the scan completed for that page and found one code there. The user must see the switch for that page, and can leave the page out. A scan cannot prove that a page has no other code, so the screen asks the user to check it. An imported photo follows the same rule. So does the image of a pass made in the app. The images of a pass of an issuer stay.
+- One code: the pass data with only this code. The page of the code is available only when the scan completed for that page and found one code there. The user must see the switch for that page, and can leave the page out. A scan cannot prove that a page has no other code, so the screen asks the user to check it. An imported photo follows the same rule. So does the image of a pass made in the app.
+- Stored images: a part keeps one only when its bytes are identical to an image in the original issuer archive. An archive with a `main.json` is not an issuer archive. So a part keeps no stored image of a pass made in the app or of an imported document, and no replaced image.
 - One page: that page, with the pass codes on it.
-- A part of an imported document never holds the other pages, the original file, or the strip and thumbnail of the document. A pass file of a part holds only the files that the app writes for it.
+- A part of an imported document never holds the other pages, the original file, or the stored images of the document. A pass file of a part holds only the files that the app writes for it.
 - A part has no notes. It drops each field and the description that holds the text of a code outside the part. File names follow the same rule.
 - Each share of a part writes a new cache folder.
 - A part gets a new id. It does not keep the serial, pass identifier, token, or web service address of the original. It has no issuer signature.

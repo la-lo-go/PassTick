@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.pdf.PdfDocument
+import net.lingala.zip4j.ZipFile
 import org.ligi.passandroid.R
 import org.ligi.passandroid.export.PartPlan
 import org.ligi.passandroid.export.PassPart
@@ -20,8 +21,7 @@ import org.ligi.passandroid.model.pass.PassImpl
 import java.io.File
 import java.util.UUID
 
-/** The images that can show all the tickets of a pass that follows the photo rule. */
-private val DOCUMENT_IMAGE_KINDS = setOf(PassArtworkKind.STRIP, PassArtworkKind.THUMBNAIL)
+private val IMAGE_EXTENSIONS = setOf("png", "jpg")
 
 /** The page that a part shows. [sizePt] is the size of a PDF page. A photo has none. */
 internal class PartPage(val image: ByteArray, val sizePt: Pair<Int, Int>?)
@@ -41,9 +41,28 @@ internal fun loadPartPage(directory: File, pageIndex: Int): PartPage {
     return PartPage(strip.readBytes(), null)
 }
 
-/** Keeps only what [plan] permits, under a new id. */
-internal fun partContent(source: PassSnapshot, plan: PartPlan, page: PartPage?): PartContent {
-    val kept = source.artwork.filterNot { source.followsPhotoRule && it.kind in DOCUMENT_IMAGE_KINDS }
+/**
+ * The images in the archive that the pass came from. An archive with a main.json can be an export of this app, which
+ * holds the images that the user set, so it has no issuer images.
+ */
+internal fun issuerImages(directory: File): List<ByteArray> {
+    val original = File(directory, ORIGINAL_SOURCE_FILE_NAME)
+    val archive = ZipFile(original)
+    if (!original.isFile || !archive.isValidZipFile) return emptyList()
+    val entries = archive.fileHeaders
+    if (entries.any { it.fileName == "main.json" }) return emptyList()
+    return entries.filter { it.fileName.substringAfterLast('.') in IMAGE_EXTENSIONS }
+        .map { entry -> archive.getInputStream(entry).use { it.readBytes() } }
+}
+
+/**
+ * Keeps only what [plan] permits, under a new id. The user can put any picture into a stored image, so only an image
+ * of [issuerImages] stays.
+ */
+internal fun partContent(source: PassSnapshot, plan: PartPlan, page: PartPage?, issuerImages: List<ByteArray>): PartContent {
+    val kept = source.artwork.filter { artwork ->
+        !source.followsPhotoRule && issuerImages.any { it.contentEquals(artwork.bytes) }
+    }
     val pageArtwork = page?.let {
         val image = checkNotNull(BitmapFactory.decodeByteArray(it.image, 0, it.image.size)) { "Cannot read the pass image" }
         val thumbnail = DocumentImportProcessor.scaleToMaxDimension(image, THUMBNAIL_MAX_DIMENSION)
@@ -75,10 +94,7 @@ internal fun partContent(source: PassSnapshot, plan: PartPlan, page: PartPage?):
 
 private val PassSnapshot.isImportedDocument: Boolean get() = importSource != null || hasDocument
 
-/**
- * True when a part takes an image of the pass only if the code scan finds nothing but its code there. The images of
- * a pass of an issuer are its design and stay.
- */
+/** True when a part can take a page or photo of the pass: only one where the code scan finds nothing but its code. */
 internal val PassSnapshot.followsPhotoRule: Boolean get() = isImportedDocument || isAppMade
 
 /**
