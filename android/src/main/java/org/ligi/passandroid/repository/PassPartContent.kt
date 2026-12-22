@@ -88,7 +88,7 @@ internal fun partContent(source: PassSnapshot, plan: PartPlan, page: PartPage?, 
         // Free text can tell the codes of the other tickets.
         notes = "",
         description = source.description.takeIf(::isSafe).orEmpty(),
-        fields = source.fields.filter { listOfNotNull(it.key, it.label, it.value).all(::isSafe) },
+        fields = source.fields.filter { listOfNotNull(it.key, it.label, it.value, it.hint).all(::isSafe) },
         creator = source.creator?.takeIf(::isSafe),
         locations = source.locations.map { location -> location.copy(name = location.name?.takeIf(::isSafe)) },
     )
