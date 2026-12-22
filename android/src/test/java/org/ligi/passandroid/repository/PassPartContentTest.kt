@@ -74,6 +74,15 @@ class PassPartContentTest {
     }
 
     @Test
+    fun aFieldWithAKeyOfAnotherCodeGoesAway() {
+        val kept = field("Seat", "12").copy(key = "seat")
+
+        val part = part(fields = listOf(kept, field("Seat", "13").copy(key = "seat-ticket-two")))
+
+        assertThat(part.fields).containsExactly(kept)
+    }
+
+    @Test
     fun theCreatorAndThePlaceNamesFollowTheSameRule() {
         val source = part().copy(
             barcodes = listOf(own, other),
