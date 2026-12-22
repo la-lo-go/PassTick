@@ -434,8 +434,25 @@
     <string name="export_preview">Export preview</string>
     <string name="export_part_code">Code %1$d</string>
     <string name="export_part_page">Page %1$d</string>
+    <string name="export_part_code_on_page">%1$s · %2$s</string>
+    <string name="export_section_tickets">Tickets</string>
+    <string name="export_part_whole">Whole pass</string>
+    <string name="export_part_one_code">One code</string>
+    <string name="export_part_one_page">One page</string>
+    <string name="export_part_separate">Separate files</string>
+    <string name="export_part_by_code">By code</string>
+    <string name="export_part_by_page">By page</string>
+    <string name="export_part_include_page">Include the PDF page</string>
+    <string name="export_part_include_photo">Include the photo</string>
+    <string name="export_part_check_page">Check that the page shows only this ticket.</string>
+    <string name="export_part_unsigned">A part is a copy without the issuer signature.</string>
+    <plurals name="export_part_files">
+        <item quantity="one">%d file</item>
+        <item quantity="other">%d files</item>
+    </plurals>
     <string name="app_pdf_saved">PDF saved</string>
     <string name="app_files_saved_to_downloads">Files saved to Downloads/PassTick</string>
+    <string name="app_export_failed">Export failed: %1$s</string>
     <string name="home_no_matches_for_query">Try fewer or different words for "%1$s".</string>
     <string name="reminder_pass_reminder">Pass reminder</string>
     <string name="reminder_pass_expired">Pass expired</string>

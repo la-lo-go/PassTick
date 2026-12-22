@@ -7,12 +7,14 @@ import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
+import android.provider.MediaStore
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.MultiFormatWriter
 import kotlinx.coroutines.runBlocking
 import net.lingala.zip4j.ZipFile
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.Test
 import org.ligi.passandroid.TestApp
 import org.ligi.passandroid.export.PassExportRequest
@@ -26,6 +28,7 @@ import org.ligi.passandroid.model.pass.BarCode
 import org.ligi.passandroid.model.pass.PassBarCodeFormat
 import org.ligi.passandroid.model.pass.PassImpl
 import org.ligi.passandroid.platform.PassImageExporter
+import org.ligi.passandroid.platform.createDownload
 import org.ligi.passandroid.platform.exportLabels
 import org.ligi.passandroid.ui.state.PassUiModel
 import java.io.File
@@ -293,6 +296,29 @@ class PassPartExportTest {
         val pages = List(DocumentImportProcessor.pdfPageCount(pdf)) { DocumentImportProcessor.renderPdfPage(pdf, it, 1600)!! }
         assertThat(pages.map { page -> DocumentImportProcessor.locateCodes(page, 0) {}.map { it.message }.distinct() })
             .containsExactlyElementsOf(TICKETS.map(::listOf))
+    }
+
+    @Test
+    fun aDownloadKeepsItsNameAndAFailureLeavesNoEntry() {
+        val stored = stored("part-download", TICKETS)
+        stored.writeDocument(TICKETS.map(::listOf))
+        val resolver = context.contentResolver
+        val name = "PassTick part test ${System.nanoTime()}.espass"
+        fun names() = resolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)!!
+            .use { cursor -> generateSequence { if (cursor.moveToNext()) cursor.getString(0) else null }.toList() }
+
+        val uri = resolver.createDownload(name, "application/vnd.espass-espass+zip") {
+            runBlocking { stored.repository.export(stored.pass.id, it, PassPart.Code(0)).getOrThrow() }
+        }
+        try {
+            assertThat(names()).contains(name)
+            val failed = "PassTick failed test ${System.nanoTime()}.espass"
+            assertThatThrownBy { resolver.createDownload(failed, "application/vnd.espass-espass+zip") { error("no space") } }
+                .hasMessage("no space")
+            assertThat(names()).doesNotContain(failed)
+        } finally {
+            resolver.delete(uri, null, null)
+        }
     }
 
     private companion object {

@@ -9,6 +9,7 @@ import org.ligi.passandroid.model.pass.PassType
 import org.ligi.passandroid.repository.AppSettings
 import org.ligi.passandroid.repository.ColorStyle
 import org.ligi.passandroid.export.PassExportRequest
+import org.ligi.passandroid.export.PassPart
 import org.ligi.passandroid.repository.PassExportTemplate
 import org.ligi.passandroid.repository.PassImageExportOptions
 import org.ligi.passandroid.repository.PassDetailSection
@@ -265,10 +266,10 @@ sealed interface AppAction {
     data object ConsumeImportFocus : AppAction
     data class Import(val uri: Uri) : AppAction
     data class ImportFiles(val uris: List<Uri>) : AppAction
-    data class Export(val id: String, val destination: Uri) : AppAction
+    data class Export(val id: String, val destination: Uri, val part: PassPart = PassPart.Whole) : AppAction
     data class ExportArchive(val destination: Uri) : AppAction
     data class ImportArchive(val source: Uri) : AppAction
-    data class SharePass(val id: String) : AppAction
+    data class SharePass(val id: String, val parts: List<PassPart> = listOf(PassPart.Whole)) : AppAction
     data class ShareImage(val id: String, val request: PassExportRequest) : AppAction
     data class PrintImage(val id: String, val request: PassExportRequest) : AppAction
     data class AddToCalendar(val id: String) : AppAction

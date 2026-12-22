@@ -22,6 +22,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.withContext
 import org.ligi.passandroid.platform.PlatformActions
 import org.ligi.passandroid.export.PassPart
+import org.ligi.passandroid.imports.CodeScan
 import org.ligi.passandroid.repository.PassExportFormat
 import org.ligi.passandroid.R
 import org.ligi.passandroid.imports.DocumentImportProcessor
@@ -267,14 +268,14 @@ class MainViewModel(
         }
         is AppAction.Export -> {
             launchOperation(strings.resolve(R.string.message_pass_exported)) {
-                passRepository.export(action.id, action.destination).getOrThrow()
+                passRepository.export(action.id, action.destination, action.part).getOrThrow()
             }
             true
         }
         is AppAction.SharePass -> {
             launchOperation(strings.resolve(R.string.message_pass_ready_to_share)) {
-                val uri = passRepository.prepareShare(action.id).getOrThrow()
-                platformActions.share(listOf(uri), shareMimeType(uri))
+                val uris = action.parts.map { passRepository.prepareShare(action.id, it).getOrThrow() }
+                platformActions.share(uris, shareMimeType(uris.first()))
             }
             true
         }
@@ -356,6 +357,12 @@ class MainViewModel(
     } else {
         PassUiModel.from(passRepository.passPart(id, part).getOrThrow())
     }
+
+    suspend fun codeScan(id: String): CodeScan? = passRepository.locateCodes(id).getOrNull()
+
+    /** Writes [part] of the pass as a pass file. A failure goes to the caller. */
+    suspend fun exportPart(id: String, destination: Uri, part: PassPart) =
+        passRepository.export(id, destination, part).getOrThrow()
 
     // A failed scan only means that there are no highlights.
     val codeLocations = PassCodeLocations { passId ->
@@ -1099,7 +1106,7 @@ class MainViewModel(
 
 private const val RECENT_IMPORT_HIGHLIGHT_MILLIS = 3_600L
 
-private const val ESPASS_SHARE_MIME_TYPE = "application/vnd.espass-espass+zip"
+internal const val ESPASS_MIME_TYPE = "application/vnd.espass-espass+zip"
 private const val PKPASS_SHARE_MIME_TYPE = "application/vnd.apple.pkpass"
 
 // prepareShare returns the retained original when the import wrote one, so the share keeps its file type.
@@ -1107,7 +1114,7 @@ internal fun shareMimeType(uri: Uri): String =
     if (uri.lastPathSegment.orEmpty().endsWith(".pkpass", ignoreCase = true)) {
         PKPASS_SHARE_MIME_TYPE
     } else {
-        ESPASS_SHARE_MIME_TYPE
+        ESPASS_MIME_TYPE
     }
 
 private fun PassSortOrder.snapshotComparator(): Comparator<PassSnapshot> {
