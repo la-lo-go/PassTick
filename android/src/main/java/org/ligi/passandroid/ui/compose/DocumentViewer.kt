@@ -2,6 +2,27 @@ package org.ligi.passandroid.ui.compose
 
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material3.FilledTonalIconToggleButton
+import androidx.compose.material3.Icon
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.max
+import org.ligi.passandroid.imports.CodeGeometry
+import org.ligi.passandroid.imports.LocatedCode
+import org.ligi.passandroid.imports.PixelRect
+import kotlin.math.roundToInt
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -10,7 +31,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -50,6 +70,21 @@ fun interface PassDocumentPages {
     suspend fun page(passId: String, pageIndex: Int, targetWidthPx: Int): ByteArray?
 }
 
+/** Public because the public [PassDetailScreen] exposes it as a parameter. */
+fun interface PassCodeLocations {
+    suspend fun locate(passId: String): List<LocatedCode>
+}
+
+/** A code of the pass on the document. [number] is the position of the code in the pass, from 1. */
+internal data class DocumentHighlight(
+    val location: LocatedCode,
+    val number: Int,
+    val onOpen: () -> Unit,
+)
+
+private val MinTouchTarget = 48.dp
+private val HighlightShape = RoundedCornerShape(12.dp)
+
 private val DocumentMinHeight = 200.dp
 private val DocumentMaxHeight = 560.dp
 private const val PdfPageAspect = 0.7071f
@@ -58,22 +93,40 @@ private const val PdfPageAspect = 0.7071f
 internal fun DocumentViewer(
     pass: PassUiModel,
     documentPages: PassDocumentPages?,
+    pagerState: PagerState,
+    highlights: List<DocumentHighlight>,
+    showHighlights: Boolean,
+    onShowHighlightsChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val artwork = remember(pass.id, pass.artwork) { pass.displayArtwork(listOf(PassArtworkKind.STRIP)) }
+    val shown = if (showHighlights) highlights else emptyList()
+    val toggle: @Composable BoxScope.() -> Unit = {
+        if (highlights.isNotEmpty()) {
+            FilledTonalIconToggleButton(
+                checked = showHighlights,
+                onCheckedChange = onShowHighlightsChange,
+                modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+            ) {
+                Icon(Icons.Default.QrCodeScanner, stringResource(R.string.pass_detail_code_highlights))
+            }
+        }
+    }
     BoxWithConstraints(modifier) {
         when {
             pass.hasDocument && pass.documentPageCount > 0 -> {
                 val height = (maxWidth / PdfPageAspect).coerceIn(DocumentMinHeight, DocumentMaxHeight)
                 DocumentFrame(Modifier.fillMaxWidth().height(height)) {
-                    PagedDocument(pass, documentPages, Modifier.fillMaxSize())
+                    PagedDocument(pass, documentPages, pagerState, shown, Modifier.fillMaxSize())
+                    toggle()
                 }
             }
             pass.isDocumentPass && artwork != null -> {
                 val aspect = remember(artwork.bytes) { imageAspect(artwork.bytes) }
                 val height = (maxWidth / aspect).coerceIn(DocumentMinHeight, DocumentMaxHeight)
                 DocumentFrame(Modifier.fillMaxWidth().height(height)) {
-                    ArtworkDocument(pass.id, artwork.bytes, Modifier.fillMaxSize())
+                    ArtworkDocument(pass.id, artwork.bytes, shown, Modifier.fillMaxSize())
+                    toggle()
                 }
             }
         }
@@ -92,19 +145,25 @@ private fun imageAspect(bytes: ByteArray): Float {
 }
 
 @Composable
-private fun DocumentFrame(modifier: Modifier, content: @Composable () -> Unit) {
+private fun DocumentFrame(modifier: Modifier, content: @Composable BoxScope.() -> Unit) {
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(28.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        content = content,
-    )
+    ) {
+        Box(content = content)
+    }
 }
 
 @Composable
-private fun PagedDocument(pass: PassUiModel, documentPages: PassDocumentPages?, modifier: Modifier) {
+private fun PagedDocument(
+    pass: PassUiModel,
+    documentPages: PassDocumentPages?,
+    pagerState: PagerState,
+    highlights: List<DocumentHighlight>,
+    modifier: Modifier,
+) {
     val pageCount = pass.documentPageCount
-    val pagerState = rememberPagerState(pageCount = { pageCount })
     BoxWithConstraints(modifier) {
         val density = LocalDensity.current
         val targetWidthPx = with(density) { maxWidth.roundToPx() }.coerceAtLeast(1)
@@ -114,6 +173,7 @@ private fun PagedDocument(pass: PassUiModel, documentPages: PassDocumentPages?, 
                 pageIndex = pageIndex,
                 documentPages = documentPages,
                 targetWidthPx = targetWidthPx,
+                highlights = highlights.filter { it.location.pageIndex == pageIndex },
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -139,6 +199,7 @@ private fun PdfPage(
     pageIndex: Int,
     documentPages: PassDocumentPages?,
     targetWidthPx: Int,
+    highlights: List<DocumentHighlight>,
     modifier: Modifier = Modifier,
 ) {
     var image by remember(passId, pageIndex) { mutableStateOf<ImageBitmap?>(null) }
@@ -146,29 +207,29 @@ private fun PdfPage(
         val bytes = documentPages?.page(passId, pageIndex, targetWidthPx) ?: return@LaunchedEffect
         image = decodeDocument(bytes)
     }
-    PageContent(image, modifier)
+    PageContent(image, highlights, modifier)
 }
 
 @Composable
-private fun ArtworkDocument(passId: String, bytes: ByteArray, modifier: Modifier) {
+private fun ArtworkDocument(passId: String, bytes: ByteArray, highlights: List<DocumentHighlight>, modifier: Modifier) {
     var image by remember(passId) { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(passId, bytes) {
         image = decodeDocument(bytes)
     }
-    PageContent(image, modifier)
+    PageContent(image, highlights, modifier)
 }
 
 @Composable
-private fun PageContent(image: ImageBitmap?, modifier: Modifier) {
+private fun PageContent(image: ImageBitmap?, highlights: List<DocumentHighlight>, modifier: Modifier) {
     if (image == null) {
         Box(modifier, contentAlignment = Alignment.Center) { CircularProgressIndicator() }
     } else {
-        ZoomableImage(image, modifier)
+        ZoomableImage(image, highlights, modifier)
     }
 }
 
 @Composable
-private fun ZoomableImage(bitmap: ImageBitmap, modifier: Modifier = Modifier) {
+private fun ZoomableImage(bitmap: ImageBitmap, highlights: List<DocumentHighlight>, modifier: Modifier = Modifier) {
     var scale by remember(bitmap) { mutableFloatStateOf(1f) }
     var offset by remember(bitmap) { mutableStateOf(Offset.Zero) }
     var container by remember { mutableStateOf(IntSize.Zero) }
@@ -182,11 +243,8 @@ private fun ZoomableImage(bitmap: ImageBitmap, modifier: Modifier = Modifier) {
             scale = 2.5f
         }
     }
-    Image(
-        bitmap = bitmap,
-        contentDescription = description,
-        contentScale = ContentScale.Fit,
-        modifier = modifier
+    Box(
+        modifier
             .pointerInput(bitmap) {
                 detectTapGestures(onDoubleTap = { toggleZoom() })
             }
@@ -197,15 +255,70 @@ private fun ZoomableImage(bitmap: ImageBitmap, modifier: Modifier = Modifier) {
                     scale = (scale * zoomChange).coerceIn(1f, 6f)
                     offset = if (scale > 1f) clampPan(offset + panChange, bitmap, container, scale) else Offset.Zero
                 },
-            )
-            .semantics { onClick(label = zoomLabel) { toggleZoom(); true } }
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                translationX = offset.x
-                translationY = offset.y
-            },
-    )
+            ),
+    ) {
+        Image(
+            bitmap = bitmap,
+            contentDescription = description,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxSize()
+                .semantics { onClick(label = zoomLabel) { toggleZoom(); true } }
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    translationX = offset.x
+                    translationY = offset.y
+                },
+        )
+        if (container != IntSize.Zero) {
+            highlights.forEach { highlight ->
+                val rect = CodeGeometry.placeOnView(
+                    bounds = highlight.location.bounds,
+                    image = bitmap.width to bitmap.height,
+                    view = container.width to container.height,
+                    scale = scale,
+                    pan = offset.x to offset.y,
+                )
+                CodeHighlight(highlight, rect)
+            }
+        }
+    }
+}
+
+/** The outline covers the code. The touch target around it has at least the minimum size. */
+@Composable
+private fun CodeHighlight(highlight: DocumentHighlight, rect: PixelRect) {
+    val description = stringResource(R.string.pass_detail_highlighted_code, highlight.number)
+    val enlargeLabel = stringResource(R.string.pass_detail_enlarge_code)
+    val color = MaterialTheme.colorScheme.primary
+    val (codeWidth, codeHeight) = with(LocalDensity.current) {
+        (rect.right - rect.left).toDp() to (rect.bottom - rect.top).toDp()
+    }
+    val width = max(codeWidth, MinTouchTarget)
+    val height = max(codeHeight, MinTouchTarget)
+    Box(
+        Modifier
+            .wrapContentSize(Alignment.TopStart, unbounded = true)
+            .offset {
+                IntOffset(
+                    ((rect.left + rect.right - width.toPx()) / 2).roundToInt(),
+                    ((rect.top + rect.bottom - height.toPx()) / 2).roundToInt(),
+                )
+            }
+            .size(width, height)
+            .clip(HighlightShape)
+            .clickable(onClickLabel = enlargeLabel, role = Role.Button, onClick = highlight.onOpen)
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .size(codeWidth, codeHeight)
+                .background(color.copy(alpha = 0.16f), HighlightShape)
+                .border(2.dp, color, HighlightShape),
+        )
+    }
 }
 
 /** Keeps the zoomed page edge from leaving the viewport, so panning stops at the page borders. */

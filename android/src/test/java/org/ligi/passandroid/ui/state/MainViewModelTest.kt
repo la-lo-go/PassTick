@@ -1188,6 +1188,9 @@ private class FakePlatformActions(private vararg val events: CalendarEventRef) :
 
 private class FakeSettingsRepository(initial: AppSettings = AppSettings()) : SettingsRepository {
     override val settings = MutableStateFlow(initial)
+    override suspend fun setShowCodeHighlights(value: Boolean) {
+        settings.value = settings.value.copy(showCodeHighlights = value)
+    }
     var savedReminderActions: Map<String, Set<org.ligi.passandroid.reminder.NotificationAction>> = emptyMap()
     override suspend fun setThemeMode(value: ThemeMode) = Unit
     override suspend fun setAmoledBlackBackground(value: Boolean) = Unit

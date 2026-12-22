@@ -220,6 +220,8 @@ internal fun AppNavDisplay(dependencies: AppNavigationDependencies) {
                                     passDetailSectionOrder = state.settings.passDetailSectionOrder,
                                     hiddenPassDetailSections = state.settings.hiddenPassDetailSections,
                                     documentPages = dependencies.viewModel.documentPages,
+                                    codeLocations = dependencies.viewModel.codeLocations,
+                                    showCodeHighlights = state.settings.showCodeHighlights,
                                     onAction = { action ->
                                         dependencies.onPassDetailAction(selected.passId, action)
                                     },

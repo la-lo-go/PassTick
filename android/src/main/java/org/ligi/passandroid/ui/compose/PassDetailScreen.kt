@@ -2,6 +2,8 @@ package org.ligi.passandroid.ui.compose
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -71,6 +73,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -117,6 +120,8 @@ import org.ligi.passandroid.ui.state.DisplayableCode
 import org.ligi.passandroid.ui.state.displayableCodes
 import org.ligi.passandroid.ui.state.hasDisplayableCode
 import org.ligi.passandroid.ui.barcode.CodeViewOptions
+import org.ligi.passandroid.ui.barcode.CodeZoomState
+import org.ligi.passandroid.imports.LocatedCode
 import org.ligi.passandroid.ui.barcode.ExpandedPassCodeDialog
 import org.ligi.passandroid.ui.barcode.PassCodePreview
 import org.ligi.passandroid.ui.barcode.rememberCodeZoomState
@@ -145,6 +150,8 @@ fun PassDetailScreen(
     passDetailSectionOrder: List<PassDetailSection> = defaultPassDetailSectionOrder,
     hiddenPassDetailSections: Set<PassDetailSection> = emptySet(),
     documentPages: PassDocumentPages? = null,
+    codeLocations: PassCodeLocations? = null,
+    showCodeHighlights: Boolean = true,
     onAction: (PassDetailAction) -> Unit,
 ) {
     var overflowOpen by remember { mutableStateOf(false) }
@@ -153,9 +160,18 @@ fun PassDetailScreen(
     var editDateDialog by remember { mutableStateOf(false) }
     var editNotesDialog by remember { mutableStateOf(false) }
     var advancedReminderActions by remember(pass?.id) { mutableStateOf(false) }
-    var codeHeld by remember(pass?.id) { mutableStateOf(false) }
-    var codePinned by remember(pass?.id) { mutableStateOf(initialCodeExpanded) }
-    val codeExpanded = codeHeld || codePinned
+    var heldCode by remember(pass?.id) { mutableStateOf<DisplayableCode?>(null) }
+    var pinnedCode by remember(pass?.id) { mutableStateOf<DisplayableCode?>(null) }
+    var firstCodePinned by remember(pass?.id) { mutableStateOf(initialCodeExpanded) }
+    val expandedCode = heldCode ?: pinnedCode ?: pass?.displayableCodes()?.firstOrNull().takeIf { firstCodePinned }
+    var locatedCodes by remember(pass?.id) { mutableStateOf(emptyList<LocatedCode>()) }
+    // The scan reads the document or the strip image. Other changes of the pass need no new scan.
+    val stripHash = remember(pass?.artwork) {
+        pass?.displayArtwork(listOf(PassArtworkKind.STRIP))?.bytes?.contentHashCode()
+    }
+    LaunchedEffect(pass?.id, pass?.hasDocument, stripHash) {
+        if (pass?.isDocumentPass == true) locatedCodes = codeLocations?.locate(pass.id).orEmpty()
+    }
     LaunchedEffect(initialCodeExpanded) {
         if (initialCodeExpanded) onInitialCodeShown()
     }
@@ -163,16 +179,17 @@ fun PassDetailScreen(
     LaunchedEffect(pass?.id) {
         if (pass != null && pass.hasDisplayableCode()) onAction(PassDetailAction.RecordUse)
     }
-    if (codeExpanded && pass?.barcodeFormat != null && !pass.barcodeMessage.isNullOrBlank()) {
+    if (expandedCode != null) {
         ExpandedPassCodeDialog(
-            format = pass.barcodeFormat,
-            message = pass.barcodeMessage,
-            alternativeText = pass.barcodeAlternativeText,
+            format = expandedCode.format,
+            message = expandedCode.message,
+            alternativeText = expandedCode.alternativeText,
             options = codeViewOptions,
             enhanceBrightness = enhanceCodeBrightness,
             onDismiss = {
-                codeHeld = false
-                codePinned = false
+                heldCode = null
+                pinnedCode = null
+                firstCodePinned = false
             },
         )
     }
@@ -463,8 +480,10 @@ fun PassDetailScreen(
                         documentPages = documentPages,
                         codeViewOptions = codeViewOptions,
                         onAction = onAction,
-                        onBarcodeHoldChanged = { codeHeld = it },
-                        onBarcodePin = { codePinned = true },
+                        locatedCodes = locatedCodes,
+                        showCodeHighlights = showCodeHighlights,
+                        onBarcodeHoldChanged = { heldCode = it },
+                        onBarcodePin = { pinnedCode = it },
                         onEditNotesRequested = { editNotesDialog = true },
                         quickActions = {
                             PassQuickActions(
@@ -493,8 +512,10 @@ internal fun PassDetailSectionList(
     documentPages: PassDocumentPages? = null,
     codeViewOptions: CodeViewOptions = CodeViewOptions(),
     onAction: (PassDetailAction) -> Unit,
-    onBarcodeHoldChanged: (Boolean) -> Unit,
-    onBarcodePin: () -> Unit,
+    onBarcodeHoldChanged: (DisplayableCode?) -> Unit,
+    onBarcodePin: (DisplayableCode) -> Unit,
+    locatedCodes: List<LocatedCode> = emptyList(),
+    showCodeHighlights: Boolean = true,
     onEditNotesRequested: () -> Unit = {},
     modifier: Modifier = Modifier,
     quickActions: (@Composable () -> Unit)? = null,
@@ -510,6 +531,34 @@ internal fun PassDetailSectionList(
     // The order of the two ticket parts in the pass view settings decides which one is on top.
     val codeOnTop = ticketCodeOnTop(sectionOrder, hiddenSections)
     val emphasized = !pass.isDocumentPass || PassDetailSection.ARTWORK in hiddenSections
+    // Only the codes that the pass holds get a highlight and a page.
+    val held = pass.displayableCodes()
+    val highlights = locatedCodes.mapNotNull { location ->
+        val index = held.indexOfFirst { it.format == location.format && it.message == location.message }
+        if (index < 0) null else DocumentHighlight(location, index + 1) { onBarcodePin(held[index]) }
+    }
+    val pageCount = pass.documentPageCount
+    val documentPager = rememberPagerState(pageCount = { pageCount })
+    val documentRequester = remember { BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
+    val canJump = pass.hasDocument && pageCount > 1 && pass.isDocumentPass &&
+        PassDetailSection.ARTWORK in visibleSections
+    val jumpButton: @Composable (DisplayableCode) -> Unit = { code ->
+        val page = highlights.firstOrNull { held[it.number - 1] == code }?.location?.pageIndex
+        if (canJump && page != null) {
+            FilledTonalButton(
+                onClick = {
+                    scope.launch {
+                        documentRequester.bringIntoView()
+                        documentPager.animateScrollToPage(page)
+                    }
+                },
+            ) { Text(stringResource(R.string.pass_detail_jump_to_page, page + 1)) }
+        }
+    }
+    val passCodes: @Composable () -> Unit = {
+        PassCodes(pass, emphasized, codeViewOptions, onBarcodeHoldChanged, onBarcodePin, jumpButton)
+    }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
         visibleSections.forEach { section ->
                 when (section) {
@@ -518,7 +567,11 @@ internal fun PassDetailSectionList(
                         DocumentViewer(
                             pass = pass,
                             documentPages = documentPages,
-                            modifier = Modifier.fillMaxWidth(),
+                            pagerState = documentPager,
+                            highlights = highlights,
+                            showHighlights = showCodeHighlights,
+                            onShowHighlightsChange = { onAction(PassDetailAction.SetShowCodeHighlights(it)) },
+                            modifier = Modifier.fillMaxWidth().bringIntoViewRequester(documentRequester),
                         )
                     }
                     PassDetailSection.BARCODE, PassDetailSection.FIELDS -> when {
@@ -527,14 +580,10 @@ internal fun PassDetailSectionList(
                                 pass = pass,
                                 layout = layout,
                                 codeOnTop = codeOnTop,
-                                code = if (showCode) {
-                                    { PassCodes(pass, emphasized, codeViewOptions, onBarcodeHoldChanged, onBarcodePin) }
-                                } else {
-                                    null
-                                },
+                                code = passCodes.takeIf { showCode },
                             )
                         }
-                        !showTicket && showCode -> BarcodeCard(pass, emphasized, codeViewOptions, onBarcodeHoldChanged, onBarcodePin)
+                        !showTicket && showCode -> BarcodeCard(passCodes)
                     }
                     // With one location the Directions quick action already opens it.
                     PassDetailSection.ACTIONS -> quickActions?.invoke()
@@ -596,15 +645,9 @@ private fun ReminderActionSetting(action: NotificationAction, enabled: Boolean, 
 
 
 @Composable
-private fun BarcodeCard(
-    pass: PassUiModel,
-    emphasized: Boolean,
-    codeViewOptions: CodeViewOptions,
-    onHoldChanged: (Boolean) -> Unit,
-    onPin: () -> Unit,
-) {
+private fun BarcodeCard(codes: @Composable () -> Unit) {
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp), color = Color.White, contentColor = Color.Black) {
-        Box(Modifier.padding(8.dp)) { PassCodes(pass, emphasized, codeViewOptions, onHoldChanged, onPin) }
+        Box(Modifier.padding(8.dp)) { codes() }
     }
 }
 
@@ -613,8 +656,9 @@ private fun PassCodes(
     pass: PassUiModel,
     emphasized: Boolean,
     codeViewOptions: CodeViewOptions,
-    onHoldChanged: (Boolean) -> Unit,
-    onPin: () -> Unit,
+    onHoldChanged: (DisplayableCode?) -> Unit,
+    onPin: (DisplayableCode) -> Unit,
+    belowCode: @Composable (DisplayableCode) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         val codes = pass.displayableCodes()
@@ -625,8 +669,11 @@ private fun PassCodes(
                 color = Color.Black,
                 style = MaterialTheme.typography.titleMedium,
             )
-            codes.size == 1 -> SinglePassCode(codes.first(), emphasized, codeViewOptions, onHoldChanged, onPin)
-            else -> BarcodePager(codes, emphasized, codeViewOptions, onHoldChanged, onPin)
+            codes.size == 1 -> {
+                SinglePassCode(codes.first(), emphasized, codeViewOptions, onHoldChanged, onPin)
+                belowCode(codes.first())
+            }
+            else -> BarcodePager(codes, emphasized, codeViewOptions, onHoldChanged, onPin, belowCode)
         }
     }
 }
@@ -747,12 +794,12 @@ private fun SinglePassCode(
     code: DisplayableCode,
     emphasized: Boolean,
     options: CodeViewOptions,
-    onHoldChanged: (Boolean) -> Unit,
-    onPin: () -> Unit,
+    onHoldChanged: (DisplayableCode?) -> Unit,
+    onPin: (DisplayableCode) -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         val height = codeHeight(code.format, maxWidth, emphasized, options.sizeStep)
-        PassCodePreview(code.format, code.message, options, onHoldChanged, onPin, height, rememberCodeZoomState(), Modifier.fillMaxWidth())
+        CodePreview(code, options, onHoldChanged, onPin, height, rememberCodeZoomState())
     }
 }
 
@@ -764,8 +811,9 @@ private fun BarcodePager(
     codes: List<DisplayableCode>,
     emphasized: Boolean,
     options: CodeViewOptions,
-    onHoldChanged: (Boolean) -> Unit,
-    onPin: () -> Unit,
+    onHoldChanged: (DisplayableCode?) -> Unit,
+    onPin: (DisplayableCode) -> Unit,
+    belowCode: @Composable (DisplayableCode) -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         val showArrows = codes.size > 1
@@ -789,8 +837,7 @@ private fun BarcodePager(
                     )
                 }
                 HorizontalPager(state = pagerState, modifier = Modifier.weight(1f).height(height * zoomState.layoutScale)) { page ->
-                    val code = codes[page]
-                    PassCodePreview(code.format, code.message, options, onHoldChanged, onPin, height, zoomState, Modifier.fillMaxWidth())
+                    CodePreview(codes[page], options, onHoldChanged, onPin, height, zoomState)
                 }
                 if (showArrows) {
                     BarcodePagerArrow(
@@ -816,8 +863,30 @@ private fun BarcodePager(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                 )
             }
+            belowCode(codes[pagerState.currentPage])
         }
     }
+}
+
+@Composable
+private fun CodePreview(
+    code: DisplayableCode,
+    options: CodeViewOptions,
+    onHoldChanged: (DisplayableCode?) -> Unit,
+    onPin: (DisplayableCode) -> Unit,
+    height: Dp,
+    zoomState: CodeZoomState,
+) {
+    PassCodePreview(
+        format = code.format,
+        message = code.message,
+        options = options,
+        onHoldChanged = { held -> onHoldChanged(code.takeIf { held }) },
+        onPin = { onPin(code) },
+        baseHeight = height,
+        zoomState = zoomState,
+        modifier = Modifier.fillMaxWidth(),
+    )
 }
 
 @Composable

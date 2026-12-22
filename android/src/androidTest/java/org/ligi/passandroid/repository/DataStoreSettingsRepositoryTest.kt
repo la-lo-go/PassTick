@@ -179,12 +179,23 @@ class DataStoreSettingsRepositoryTest {
         }
     }
 
+    @Test
+    fun hiddenCodeHighlightsStayHiddenForANewRepository() {
+        runBlocking {
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            DataStoreSettingsRepository(context).setShowCodeHighlights(false)
+
+            assertThat(DataStoreSettingsRepository(context).settings.first().showCodeHighlights).isFalse()
+        }
+    }
+
     @After
     fun resetSettings() {
         runBlocking {
             val repository = DataStoreSettingsRepository(
                 InstrumentationRegistry.getInstrumentation().targetContext,
             )
+            repository.setShowCodeHighlights(true)
             repository.setThemeMode(ThemeMode.SYSTEM)
             repository.setAmoledBlackBackground(false)
             repository.setDynamicColors(true)

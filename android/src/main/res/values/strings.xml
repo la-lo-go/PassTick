@@ -74,6 +74,10 @@
     <string name="pass_detail_save_note">Save note</string>
     <string name="pass_detail_no_barcode">No barcode</string>
     <string name="pass_detail_code_page">Code %1$d of %2$d</string>
+    <string name="pass_detail_jump_to_page">Jump to page %1$d</string>
+    <string name="pass_detail_code_highlights">Code highlights</string>
+    <string name="pass_detail_highlighted_code">Code %1$d on the document</string>
+    <string name="pass_detail_enlarge_code">Enlarge code</string>
     <string name="pass_detail_back">Back</string>
     <string name="pass_detail_pass_actions">Pass actions</string>
     <string name="pass_detail_edit_pass">Edit pass</string>

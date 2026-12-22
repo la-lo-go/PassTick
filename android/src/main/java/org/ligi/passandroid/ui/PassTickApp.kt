@@ -620,6 +620,7 @@ fun PassTickApp(
             )
             is PassDetailAction.SetTags -> viewModel.onAction(AppAction.SetPassTags(passId, action.tagIds))
             is PassDetailAction.SetNotes -> viewModel.onAction(AppAction.SetPassNotes(passId, action.text))
+            is PassDetailAction.SetShowCodeHighlights -> viewModel.onAction(AppAction.SetShowCodeHighlights(action.value))
             PassDetailAction.RecordUse -> viewModel.onAction(AppAction.RecordPassUse(passId))
             PassDetailAction.Duplicate -> viewModel.onAction(AppAction.DuplicatePass(passId))
             is PassDetailAction.SetProtected -> setProtectedWithAuthentication(passId, action.isProtected)

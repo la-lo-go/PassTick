@@ -26,6 +26,7 @@ import org.ligi.passandroid.imports.ImportDraft
 import org.ligi.passandroid.imports.ImportEdits
 import org.ligi.passandroid.imports.ImportSource
 import org.ligi.passandroid.imports.NormalizedRect
+import org.ligi.passandroid.ui.compose.PassCodeLocations
 import org.ligi.passandroid.ui.compose.PassDocumentPages
 import org.ligi.passandroid.model.comparator.PassSortOrder
 import org.ligi.passandroid.repository.PassUpdate
@@ -344,6 +345,10 @@ class MainViewModel(
 
     val documentPages = PassDocumentPages { passId, pageIndex, targetWidthPx ->
         passRepository.renderDocumentPage(passId, pageIndex, targetWidthPx).getOrNull()
+    }
+
+    val codeLocations = PassCodeLocations { passId ->
+        passRepository.locateCodes(passId).getOrDefault(emptyList())
     }
 
     suspend fun createPass(draft: PassDraft): Result<PassSnapshot> {
@@ -702,6 +707,10 @@ class MainViewModel(
             viewModelScope.launch {
                 settingsRepository.setAutomaticBrightness(action.value)
             }
+            true
+        }
+        is AppAction.SetShowCodeHighlights -> {
+            viewModelScope.launch { settingsRepository.setShowCodeHighlights(action.value) }
             true
         }
         is AppAction.SetCodePassId -> {
