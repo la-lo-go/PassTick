@@ -13,6 +13,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.last
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import org.ligi.passandroid.R
@@ -170,6 +172,12 @@ interface PassRepository {
      * that a page has no other code, see [CodeScan].
      */
     suspend fun locateCodes(id: String): Result<CodeScan>
+
+    /**
+     * The scan of [locateCodes] while it grows: first the stored pages, then once after each new page. The scan
+     * stops with its collector, and the next one continues with the pages that are left.
+     */
+    fun codeScans(id: String): Flow<CodeScan>
 
     suspend fun create(update: PassUpdate): PassSnapshot
 
@@ -419,25 +427,26 @@ class FilePassRepository(
             }
         }
 
-    override suspend fun locateCodes(id: String): Result<CodeScan> = withContext(ioDispatcher) {
+    override suspend fun locateCodes(id: String): Result<CodeScan> =
         try {
-            Result.success(cachedCodes(id))
+            Result.success(codeScans(id).last())
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
             Result.failure(error)
         }
-    }
+
+    override fun codeScans(id: String): Flow<CodeScan> = flow { scanCodes(id) { emit(it) } }.flowOn(ioDispatcher)
 
     // The page sizes and the page limit match the import, so the scan finds the codes of the pass again.
-    private suspend fun cachedCodes(id: String): CodeScan {
+    private suspend fun scanCodes(id: String, onPage: suspend (CodeScan) -> Unit) {
         val directory = passStore.getPathForID(id)
         val pdf = File(directory, DOCUMENT_FILE_NAME).takeIf(File::isFile)
-        val source = pdf ?: bestArtworkFile(directory, PassArtworkKind.STRIP) ?: return CodeScan(emptyList(), emptySet())
+        val source = pdf ?: bestArtworkFile(directory, PassArtworkKind.STRIP) ?: return onPage(CodeScan(emptyList(), emptySet()))
         val pageCount = if (pdf != null) DocumentImportProcessor.pdfPageCount(pdf) else 1
         require(pageCount > 0) { "Cannot read the pass document" }
         val sourceKey = "${source.name}:${source.length()}:${source.lastModified()}"
-        return CodeLocationCache.load(codeLocationCacheFile(id), sourceKey, pageCount, directory::isDirectory) { index ->
+        CodeLocationCache.load(codeLocationCacheFile(id), sourceKey, pageCount, directory::isDirectory, onPage) { index ->
             scanPage(index) {
                 if (pdf == null) return@scanPage DocumentImportProcessor.decodeNormalizedBitmap(source)
                 val width = if (index == 0) DocumentImportProcessor.MAX_DIMENSION else DocumentImportProcessor.DETECTION_WIDTH_PX

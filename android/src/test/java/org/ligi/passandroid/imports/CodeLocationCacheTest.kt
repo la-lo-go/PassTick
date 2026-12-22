@@ -1,6 +1,7 @@
 package org.ligi.passandroid.imports
 
 import kotlinx.coroutines.runBlocking
+import kotlin.coroutines.cancellation.CancellationException
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.Rule
 import org.junit.Test
@@ -10,7 +11,8 @@ import java.io.File
 
 /**
  * Failures covered: lost data, stale source, damaged file, unknown format, missing file and directory, a failed
- * page that looks empty or stays in the cache, pages above the limit, an entry for a deleted pass.
+ * page that looks empty or counts as scanned, pages above the limit, an entry for a deleted pass, pages that
+ * arrive only at the end, finished pages that are lost when the scan stops.
  */
 class CodeLocationCacheTest {
 
@@ -19,29 +21,51 @@ class CodeLocationCacheTest {
     private val code = LocatedCode(PassBarCodeFormat.QR_CODE, "one \"quoted\"", 2, NormalizedRect(0.1f, 0.2f, 0.3f, 0.4f))
     private val codes = CodeScan(listOf(code), setOf(0, 2))
 
-    private fun load(file: File, pageCount: Int, exists: Boolean = true, scanPage: (Int) -> List<LocatedCode>?) =
-        runBlocking { CodeLocationCache.load(file, "key", pageCount, { exists }) { scanPage(it) } }
+    private fun load(
+        file: File,
+        pageCount: Int,
+        exists: Boolean = true,
+        onPage: (CodeScan) -> Unit = {},
+        scanPage: (Int) -> List<LocatedCode>?,
+    ) = runBlocking { CodeLocationCache.load(file, "key", pageCount, { exists }, { onPage(it) }) { scanPage(it) } }
+
+    private fun page(index: Int) = listOf(code.copy(pageIndex = index))
 
     @Test
-    fun aFailedPageIsNotScannedAndTheScanIsNotStored() {
-        val file = File(folder.root, "entry.json")
+    fun eachScannedPageArrivesAtOnce() {
+        val seen = mutableListOf<Set<Int>>()
 
-        val scan = load(file, 3) { page -> if (page == 1) null else listOf(code.copy(pageIndex = page)) }
+        load(File(folder.root, "entry.json"), 3, onPage = { seen += it.scannedPages }) { page(it) }
 
-        assertThat(scan.scannedPages).containsExactly(0, 2)
-        assertThat(scan.codes.map { it.pageIndex }).containsExactly(0, 2)
-        assertThat(file).doesNotExist()
+        assertThat(seen).containsExactly(emptySet(), setOf(0), setOf(0, 1), setOf(0, 1, 2))
     }
 
     @Test
-    fun aPageWithoutMemoryIsNotScannedAndTheScanIsNotStored() {
+    fun aStoppedScanContinuesWithThePagesThatAreLeft() {
         val file = File(folder.root, "entry.json")
+        runCatching { load(file, 3) { if (it == 2) throw CancellationException() else page(it) } }
+        val scanned = mutableListOf<Int>()
 
-        val scan = load(file, 2) { page -> if (page == 0) throw OutOfMemoryError() else listOf(code.copy(pageIndex = page)) }
+        val scan = load(file, 3) { scanned += it; page(it) }
 
-        assertThat(scan.scannedPages).containsExactly(1)
-        assertThat(scan.codes.map { it.pageIndex }).containsExactly(1)
-        assertThat(file).doesNotExist()
+        assertThat(scanned).containsExactly(2)
+        assertThat(scan.scannedPages).containsExactly(0, 1, 2)
+        assertThat(scan.codes.map { it.pageIndex }).containsExactly(0, 1, 2)
+    }
+
+    @Test
+    fun aFailedPageIsNotStoredAsScannedAndIsScannedAgain() {
+        listOf<() -> List<LocatedCode>?>({ null }, { throw OutOfMemoryError() }).forEachIndexed { index, failure ->
+            val file = File(folder.root, "entry$index.json")
+
+            val scan = load(file, 3) { if (it == 1) failure() else page(it) }
+            val scanned = mutableListOf<Int>()
+            load(file, 3) { scanned += it; page(it) }
+
+            assertThat(scan.scannedPages).containsExactly(0, 2)
+            assertThat(scan.codes.map { it.pageIndex }).containsExactly(0, 2)
+            assertThat(scanned).containsExactly(1)
+        }
     }
 
     @Test

@@ -1071,6 +1071,8 @@ private class FakePassRepository(initial: List<PassSnapshot>) : PassRepository {
         committedEdits = edits
         return Result.success(snapshot("imported", edits.title))
     }
+    override fun codeScans(id: String) = kotlinx.coroutines.flow.emptyFlow<org.ligi.passandroid.imports.CodeScan>()
+
     override suspend fun locateCodes(id: String) =
         Result.success(org.ligi.passandroid.imports.CodeScan(emptyList(), emptySet()))
     override suspend fun discardDocumentImport(draftId: String) {

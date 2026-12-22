@@ -61,6 +61,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import org.ligi.passandroid.R
 import org.ligi.passandroid.repository.PassArtworkKind
@@ -74,7 +75,8 @@ fun interface PassDocumentPages {
 
 /** Public because the public [PassDetailScreen] exposes it as a parameter. */
 fun interface PassCodeLocations {
-    suspend fun locate(passId: String): List<LocatedCode>
+    /** The codes found until now, again after each scanned page. */
+    fun locate(passId: String): Flow<List<LocatedCode>>
 }
 
 /** A code of the pass on the document. [number] is the position of the code in the pass, from 1. */

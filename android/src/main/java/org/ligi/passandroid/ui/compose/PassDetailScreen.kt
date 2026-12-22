@@ -170,7 +170,8 @@ fun PassDetailScreen(
         pass?.displayArtwork(listOf(PassArtworkKind.STRIP))?.bytes?.contentHashCode()
     }
     LaunchedEffect(pass?.id, pass?.hasDocument, stripHash) {
-        if (pass?.isDocumentPass == true) locatedCodes = codeLocations?.locate(pass.id).orEmpty()
+        // Leaving the screen cancels the scan.
+        if (pass?.isDocumentPass == true) codeLocations?.locate(pass.id)?.collect { locatedCodes = it }
     }
     LaunchedEffect(initialCodeExpanded) {
         if (initialCodeExpanded) onInitialCodeShown()

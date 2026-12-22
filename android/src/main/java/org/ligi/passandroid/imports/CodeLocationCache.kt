@@ -10,33 +10,41 @@ import java.io.File
 internal object CodeLocationCache {
 
     /**
-     * The stored scan of [sourceKey], or else a new scan. A page fails if [scanPage] returns null or throws, also
-     * without memory. Only a scan without a failed page is stored, and only while the pass exists.
+     * The stored pages of [sourceKey], then a scan of the pages that are left. [onPage] gets the stored pages
+     * first and then the scan after each new page. A page fails if [scanPage] returns null or throws, also
+     * without memory. A failed page is not scanned, so the next call tries it again. Pages are stored only while
+     * the pass exists.
      */
     suspend fun load(
         file: File,
         sourceKey: String,
         pageCount: Int,
         passExists: () -> Boolean,
+        onPage: suspend (CodeScan) -> Unit = {},
         scanPage: suspend (Int) -> List<LocatedCode>?,
     ): CodeScan {
-        read(file, sourceKey)?.let { return it }
-        val pages = (0 until minOf(pageCount, DocumentImportProcessor.MAX_DETECTION_PAGES)).associateWith { page ->
-            try {
-                scanPage(page)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                null
-            } catch (error: OutOfMemoryError) {
-                null
-            }
+        var scan = read(file, sourceKey) ?: CodeScan(emptyList(), emptySet())
+        onPage(scan)
+        for (page in 0 until minOf(pageCount, DocumentImportProcessor.MAX_DETECTION_PAGES)) {
+            if (page in scan.scannedPages) continue
+            val codes = codesOrNull(page, scanPage) ?: continue
+            scan = CodeScan((scan.codes + codes).sortedBy { it.pageIndex }, scan.scannedPages + page)
+            if (passExists()) write(file, sourceKey, scan)
+            onPage(scan)
         }
-        val scanned = pages.mapNotNull { (index, codes) -> codes?.let { index to it } }.toMap()
-        val scan = CodeScan(scanned.values.flatten(), scanned.keys)
-        if (scanned.size == pages.size && passExists()) write(file, sourceKey, scan)
         return scan
     }
+
+    private suspend fun codesOrNull(page: Int, scanPage: suspend (Int) -> List<LocatedCode>?): List<LocatedCode>? =
+        try {
+            scanPage(page)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            null
+        } catch (error: OutOfMemoryError) {
+            null
+        }
 
     fun read(file: File, sourceKey: String): CodeScan? = runCatching {
         val json = JSONObject(file.readText())

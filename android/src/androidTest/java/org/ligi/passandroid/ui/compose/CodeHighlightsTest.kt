@@ -40,6 +40,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.flow.map
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.MultiFormatWriter
 import kotlinx.coroutines.runBlocking
@@ -237,7 +238,7 @@ class CodeHighlightsTest {
                 PassDetailScreen(
                     pass = pass,
                     documentPages = { id, page, width -> stored.repository.renderDocumentPage(id, page, width).getOrNull() },
-                    codeLocations = { id -> stored.repository.locateCodes(id).getOrThrow().codes },
+                    codeLocations = { id -> stored.repository.codeScans(id).map { it.codes } },
                     showCodeHighlights = showHighlights,
                     onAction = { action ->
                         actions += action
@@ -445,7 +446,7 @@ class CodeHighlightsTest {
                     pass = pass,
                     codeLocations = { id ->
                         scans++
-                        stored.repository.locateCodes(id).getOrThrow().codes
+                        stored.repository.codeScans(id).map { it.codes }
                     },
                     onAction = {},
                 )

@@ -3,6 +3,8 @@ package org.ligi.passandroid.ui.state
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import android.net.Uri
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
@@ -347,8 +349,9 @@ class MainViewModel(
         passRepository.renderDocumentPage(passId, pageIndex, targetWidthPx).getOrNull()
     }
 
+    // A failed scan only means that there are no highlights.
     val codeLocations = PassCodeLocations { passId ->
-        passRepository.locateCodes(passId).getOrNull()?.codes.orEmpty()
+        passRepository.codeScans(passId).map { it.codes }.catch { }
     }
 
     suspend fun createPass(draft: PassDraft): Result<PassSnapshot> {
