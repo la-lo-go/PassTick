@@ -12,6 +12,8 @@ import org.ligi.passandroid.repository.PassBarcodeSnapshot
 /**
  * Failures covered: a page that shows another ticket, a page with an unknown or incomplete scan, a code without a page,
  * a repeated code, a pass that is not a document, wrong codes on a page, wrong parts for a selection, and equal names.
+ * For the texts: another notation or a position next to other text hides a code, the own code hides another one, a short
+ * code matches in a longer word, a shared text counts, and a long text takes too much time.
  */
 class PassPartTest {
 
@@ -170,6 +172,35 @@ class PassPartTest {
         assertThat(isFreeOf("Seat: 1.", other("x-9", "1"))).isFalse()
         assertThat(isFreeOf("Seat A-1", other("x-9", "A-1"))).isFalse()
         assertThat(isFreeOf("TICKET-10", other("x-9", "10"), own = other("TICKET-10"))).isTrue()
+    }
+
+    @Test
+    fun aTextAroundACodeDoesNotHideIt() {
+        assertThat(isFreeOf("Seat A 12", other("A 12"))).isFalse()
+        assertThat(isFreeOf("Seat:A-1", other("A-1"))).isFalse()
+        assertThat(isFreeOf("1234 5678 9012", other("123456789012"))).isFalse()
+        assertThat(isFreeOf("Concert 2027", other("1"))).isTrue()
+        assertThat(isFreeOf("Row 1", other("1"))).isFalse()
+    }
+
+    @Test
+    fun theOwnCodeDoesNotHideAnotherCode() {
+        assertThat(isFreeOf("A-1/A-2", other("A-2"), own = other("A-1"))).isFalse()
+        assertThat(isFreeOf("TICKET-1 05.12", other("TICKET-1"), own = other("TICKET-10"))).isFalse()
+        assertThat(isFreeOf("Seat 11-1", other("11-1"), own = other("1-11"))).isFalse()
+        assertThat(isFreeOf("Seat A-1", other("A-1"), own = other("x", "1"))).isFalse()
+        assertThat(isFreeOf("1 - 2", other("1-2"), own = other("x", "-"))).isFalse()
+        assertThat(isFreeOf("xTICKET-10", other("TICKET-1"), own = other("TICKET-10"))).isFalse()
+    }
+
+    @Test(timeout = 2_000)
+    fun aLongTextIsSearchedFast() {
+        val field = "a-".repeat(2_000)
+        val message = "a".repeat(3_999) + "b"
+
+        assertThat(isFreeOf(field, other(message), own = other(field.dropLast(2) + "b"))).isTrue()
+        assertThat(isFreeOf("$field b", other("a".repeat(2_000) + "b"))).isFalse()
+        assertThat(isFreeOf("#".repeat(4_000), other("#".repeat(3_999) + "-"))).isTrue()
     }
 
     @Test

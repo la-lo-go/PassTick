@@ -105,34 +105,63 @@ private fun LocatedCode.isSame(code: PassBarcodeSnapshot) = format == code.forma
 private const val SHORT_TEXT_LENGTH = 3
 
 /**
- * True when [text] holds no message and no alternative text of a code in [outside]. Spaces, punctuation and letter
- * case do not matter. A text that the codes of the part ([own]) also have does not count.
+ * True when [text] holds no message and no alternative text of a code in [outside]. Letter case and the characters
+ * between letters and digits do not matter. A text that a code of the part ([own]) also has does not count, and a match
+ * inside an exact own text does not count, for example TICKET-1 in TICKET-10.
  */
 fun isFreeOf(text: String, outside: List<PassBarcodeSnapshot>, own: List<PassBarcodeSnapshot> = emptyList()): Boolean {
-    val mine = own.texts().map { it.normalized() }.filter(String::isNotEmpty)
-    return outside.texts().none { other ->
-        val wanted = other.normalized()
-        when {
-            wanted.isEmpty() -> other in text && own.texts().none { other == it }
-            wanted in mine -> false
-            // A short text is in many words, so it counts only as a full word.
-            wanted.length <= SHORT_TEXT_LENGTH -> wanted in text.words(without = mine)
-            // A longer own text can hold the other one, for example TICKET-10 and TICKET-1.
-            else -> wanted in mine.filter { it.length > wanted.length }
-                .fold(text.normalized()) { rest, longer -> rest.replace(longer, " ") }
-        }
-    }
+    val folded = text.folded()
+    val mine = own.texts()
+    val ownEnds = folded.ownEnds(mine)
+    return (outside.texts() - mine).none { other -> folded.placesOf(other).any { it.last > ownEnds[it.first] } }
 }
 
-/** The words between spaces and their runs of letters and digits. */
-private fun String.words(without: List<String>): List<String> = split(Regex("\\s+"))
-    .filterNot { it.normalized() in without }
-    .flatMap { listOf(it.normalized()) + it.lowercase().split(Regex("[^\\p{L}\\p{N}]+")) }
+/** For each position, the last position of the own texts that start there or before. It is -1 without such a text. */
+private fun String.ownEnds(own: Set<String>): IntArray {
+    val ends = IntArray(length) { -1 }
+    own.forEach { code ->
+        occurrences(code).filter(::isWord).forEach { ends[it.first] = maxOf(ends[it.first], it.last) }
+    }
+    for (i in 1 until length) ends[i] = maxOf(ends[i], ends[i - 1])
+    return ends
+}
 
-private fun List<PassBarcodeSnapshot>.texts() =
-    flatMap { listOfNotNull(it.message, it.alternativeText) }.filter(String::isNotBlank)
+/** The places of the letters and digits of [code], with any other characters between them. */
+private fun String.placesOf(code: String): List<IntRange> {
+    val wanted = code.filter(Char::isLetterOrDigit)
+    if (wanted.isEmpty()) return occurrences(code)
+    val positions = indices.filter { this[it].isLetterOrDigit() }
+    return filter(Char::isLetterOrDigit).occurrences(wanted)
+        .map { positions[it.first]..positions[it.last] }
+        // A short text is in many words, so it counts only as a full word.
+        .filter { wanted.length > SHORT_TEXT_LENGTH || isWord(it) }
+}
 
-private fun String.normalized() = filter(Char::isLetterOrDigit).lowercase()
+private fun String.isWord(range: IntRange) =
+    listOf(range.first - 1, range.last + 1).none { getOrNull(it)?.isLetterOrDigit() == true }
+
+/** All places of [wanted], also those that overlap. Knuth-Morris-Pratt keeps the time linear for a hostile pass. */
+private fun String.occurrences(wanted: String): List<IntRange> {
+    // The length of the longest start of [wanted] that also ends its first n characters.
+    val borders = IntArray(wanted.length + 1)
+    fun next(matched: Int, char: Char): Int {
+        var length = matched
+        while (length == wanted.length || length > 0 && wanted[length] != char) length = borders[length]
+        return if (wanted[length] == char) length + 1 else 0
+    }
+    for (i in 1 until wanted.length) borders[i + 1] = next(borders[i], wanted[i])
+    var matched = 0
+    return indices.filter {
+        matched = next(matched, this[it])
+        matched == wanted.length
+    }.map { it - wanted.length + 1..it }
+}
+
+private fun List<PassBarcodeSnapshot>.texts(): Set<String> =
+    flatMap { listOfNotNull(it.message, it.alternativeText) }.map { it.trim().folded() }.filter(String::isNotEmpty).toSet()
+
+/** Ignores the letter case and keeps the length, which [String.lowercase] does not always do. */
+private fun String.folded() = String(CharArray(length) { this[it].uppercaseChar().lowercaseChar() })
 
 /** The description as a part of the file name of [part]. [codes] are the codes of the whole pass. */
 fun namingDescription(description: String, codes: List<PassBarcodeSnapshot>, part: PassPart): String {
