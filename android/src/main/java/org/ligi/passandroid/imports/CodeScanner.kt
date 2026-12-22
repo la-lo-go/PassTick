@@ -94,10 +94,11 @@ internal object CodeScanner {
     )
 
     /**
-     * Each code of [image] with its place. A code that shows the same message at two places comes twice. A code
-     * whose place is not known gets the full image. [tiles] also scans overlapping windows, which finds more codes
-     * and takes more time. A scan with [tiles] throws after an error of a reader, because it can miss codes.
-     * [beforeRead] runs before each read of a reader. [checkCancelled] throws to stop the scan.
+     * Each code of [image] with its place. A code that shows the same message at two places comes twice, but two
+     * equal codes that stand near each other can give one result. A code whose place is not known gets the full
+     * image. [tiles] also scans overlapping windows, which finds more codes and takes more time. A scan with
+     * [tiles] throws after an error of a reader, because it can miss codes. [beforeRead] runs before each read of a
+     * reader. [checkCancelled] throws to stop the scan.
      */
     fun scan(
         image: PixelImage,
