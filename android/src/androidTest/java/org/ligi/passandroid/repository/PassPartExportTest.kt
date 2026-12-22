@@ -67,6 +67,11 @@ class PassPartExportTest {
         return Stored(FilePassRepository(context, store, TestApp.tracker), directory, pass)
     }
 
+    private fun Stored.code(index: Int, includePage: Boolean = true): PassPart.Code {
+        val code = (listOfNotNull(pass.barCode) + pass.barCodes)[index]
+        return PassPart.Code(index, code.format!!, code.message.orEmpty(), includePage)
+    }
+
     private fun drawCodes(canvas: Canvas, messages: List<String>) = messages.forEachIndexed { index, message ->
         val matrix = MultiFormatWriter().encode(message, BarcodeFormat.QR_CODE, CODE_SIZE, CODE_SIZE)
         val pixels = IntArray(CODE_SIZE * CODE_SIZE) { if (matrix[it % CODE_SIZE, it / CODE_SIZE]) Color.BLACK else Color.WHITE }
@@ -130,7 +135,7 @@ class PassPartExportTest {
         val stored = stored("part-code", TICKETS)
         stored.writeDocument(TICKETS.map(::listOf))
 
-        val part = stored.export(PassPart.Code(1))
+        val part = stored.export(stored.code(1))
 
         assertThat(part.fileNames()).containsExactlyInAnyOrder("main.json", "source.pdf", "strip.png", "thumbnail.png")
         assertThat(part.documentPages()).hasSize(1)
@@ -148,7 +153,7 @@ class PassPartExportTest {
         val stored = stored("part-open", TICKETS)
         stored.writeDocument(TICKETS.map(::listOf))
         // The import reads content URIs only.
-        val archive = runBlocking { stored.repository.prepareShare(stored.pass.id, PassPart.Code(1)).getOrThrow() }
+        val archive = runBlocking { stored.repository.prepareShare(stored.pass.id, stored.code(1)).getOrThrow() }
         val store = AndroidFileSystemPassStore(context, moshi)
         val repository = FilePassRepository(context, store, TestApp.tracker)
 
@@ -170,7 +175,7 @@ class PassPartExportTest {
         val stored = stored("part-shared-page", listOf("ticket-one", "ticket-two"))
         stored.writeDocument(listOf(listOf("ticket-one", "ticket-two")))
 
-        val part = stored.export(PassPart.Code(0))
+        val part = stored.export(stored.code(0))
 
         assertThat(part.fileNames()).containsExactly("main.json")
         assertThat(part.readPass().messages()).containsExactly("ticket-one")
@@ -182,7 +187,7 @@ class PassPartExportTest {
         val stored = stored("part-switch-off", TICKETS)
         stored.writeDocument(TICKETS.map(::listOf))
 
-        val part = stored.export(PassPart.Code(1, includePage = false))
+        val part = stored.export(stored.code(1, includePage = false))
 
         assertThat(part.fileNames()).containsExactly("main.json")
         assertThat(part.readPass().messages()).containsExactly("ticket-two")
@@ -193,7 +198,7 @@ class PassPartExportTest {
         val stored = stored("part-no-page", listOf("ticket-one", "typed-by-hand"))
         stored.writeDocument(listOf(listOf("ticket-one")))
 
-        val part = stored.export(PassPart.Code(1))
+        val part = stored.export(stored.code(1))
 
         assertThat(part.fileNames()).containsExactly("main.json")
         assertThat(part.readPass().messages()).containsExactly("typed-by-hand")
@@ -222,7 +227,7 @@ class PassPartExportTest {
             drawCodes(Canvas(photo), onPhoto)
             File(stored.directory, "strip.jpg").writeBytes(DocumentImportProcessor.encodeJpeg(photo))
 
-            val part = stored.export(PassPart.Code(0))
+            val part = stored.export(stored.code(0))
 
             if (onPhoto.size > 1) {
                 assertThat(part.fileNames()).containsExactly("main.json")
@@ -244,7 +249,7 @@ class PassPartExportTest {
             File(stored.directory, it).writeText("ticket-two")
         }
 
-        val part = stored.export(PassPart.Code(0))
+        val part = stored.export(stored.code(0))
 
         assertThat(part.fileNames())
             .containsExactlyInAnyOrder("main.json", "icon.png", "logo.png", "strip.png", "thumbnail.png")
@@ -266,7 +271,7 @@ class PassPartExportTest {
         stored.writeDocument(TICKETS.map(::listOf))
 
         val files = TICKETS.indices.map {
-            val uri = runBlocking { stored.repository.prepareShare(stored.pass.id, PassPart.Code(it)).getOrThrow() }
+            val uri = runBlocking { stored.repository.prepareShare(stored.pass.id, stored.code(it)).getOrThrow() }
             val archive = File(context.cacheDir, "share/${stored.pass.id}/${uri.lastPathSegment}")
             val unpacked = File(context.cacheDir, "part-separate-$it").apply { deleteRecursively() }
             ZipFile(archive).extractAll(unpacked.path)
@@ -282,7 +287,7 @@ class PassPartExportTest {
         val stored = stored("part-images", TICKETS)
         stored.writeDocument(TICKETS.map(::listOf))
         val passes = TICKETS.indices.map {
-            PassUiModel.from(runBlocking { stored.repository.passPart(stored.pass.id, PassPart.Code(it)).getOrThrow() })
+            PassUiModel.from(runBlocking { stored.repository.passPart(stored.pass.id, stored.code(it)).getOrThrow() })
         }
         val labels = exportLabels(context, passes.first())
         val request = PassExportRequest(PassExportTemplate.TICKET, PassExportTemplate.TICKET.defaultOptions.copy(opaqueBackground = true))
@@ -308,7 +313,7 @@ class PassPartExportTest {
             .use { cursor -> generateSequence { if (cursor.moveToNext()) cursor.getString(0) else null }.toList() }
 
         val uri = resolver.createDownload(name, "application/vnd.espass-espass+zip") {
-            runBlocking { stored.repository.export(stored.pass.id, it, PassPart.Code(0)).getOrThrow() }
+            runBlocking { stored.repository.export(stored.pass.id, it, stored.code(0)).getOrThrow() }
         }
         try {
             assertThat(names()).contains(name)

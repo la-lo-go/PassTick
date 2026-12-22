@@ -2,6 +2,7 @@ package org.ligi.passandroid.export
 
 import org.ligi.passandroid.imports.CodeScan
 import org.ligi.passandroid.imports.LocatedCode
+import org.ligi.passandroid.model.pass.PassBarCodeFormat
 import org.ligi.passandroid.repository.PassBarcodeSnapshot
 import java.io.Serializable
 
@@ -9,8 +10,11 @@ import java.io.Serializable
 sealed interface PassPart {
     data object Whole : PassPart
 
-    /** [index] is the position of the code in the codes that the pass shows. [includePage] is the choice of the user. */
-    data class Code(val index: Int, val includePage: Boolean = true) : PassPart
+    /**
+     * [index] is the position of the code in the codes that the pass shows. [format] and [message] are the code that
+     * the user selected, so a changed pass cannot give another code. [includePage] is the choice of the user.
+     */
+    data class Code(val index: Int, val format: PassBarCodeFormat, val message: String, val includePage: Boolean = true) : PassPart
 
     data class Page(val index: Int) : PassPart
 }
@@ -30,15 +34,18 @@ data class PartSelection(
     /** True when separate files follow the pages and not the codes. */
     fun splitsByPage(codeCount: Int, pageCount: Int): Boolean = pageCount > 1 && (separateByPage || codeCount <= 1)
 
-    fun parts(codeCount: Int, pageCount: Int): List<PassPart> = when (scope.takeIf { it in partScopes(codeCount, pageCount) }) {
-        PartScope.CODE -> listOf(PassPart.Code(code.coerceIn(0, codeCount - 1), includePage))
-        PartScope.PAGE -> listOf(PassPart.Page(page.coerceIn(0, pageCount - 1)))
-        PartScope.SEPARATE -> if (splitsByPage(codeCount, pageCount)) {
-            List(pageCount) { PassPart.Page(it) }
-        } else {
-            List(codeCount) { PassPart.Code(it, includePage) }
+    fun parts(codes: List<PassBarcodeSnapshot>, pageCount: Int): List<PassPart> {
+        fun codePart(index: Int) = codes[index].let { PassPart.Code(index, checkNotNull(it.format), it.message.orEmpty(), includePage) }
+        return when (scope.takeIf { it in partScopes(codes.size, pageCount) }) {
+            PartScope.CODE -> listOf(codePart(code.coerceIn(codes.indices)))
+            PartScope.PAGE -> listOf(PassPart.Page(page.coerceIn(0, pageCount - 1)))
+            PartScope.SEPARATE -> if (splitsByPage(codes.size, pageCount)) {
+                List(pageCount) { PassPart.Page(it) }
+            } else {
+                List(codes.size, ::codePart)
+            }
+            PartScope.WHOLE, null -> listOf(PassPart.Whole)
         }
-        PartScope.WHOLE, null -> listOf(PassPart.Whole)
     }
 }
 
@@ -64,7 +71,8 @@ internal fun planPart(part: PassPart, codes: List<PassBarcodeSnapshot>, isDocume
     when (part) {
         PassPart.Whole -> error("The whole pass has no plan")
         is PassPart.Code -> {
-            val code = codes[part.index]
+            val code = codes.getOrNull(part.index)
+            check(code != null && code.format == part.format && code.message == part.message) { "The codes of the pass changed" }
             PartPlan(listOf(code), scan?.takeIf { isDocument && part.includePage }?.pageFor(code))
         }
         is PassPart.Page -> {

@@ -46,7 +46,9 @@ private val PassUiModel.pageCount: Int get() = if (hasDocument) documentPageCoun
 /** True when the pass can hold the tickets of several persons. */
 val PassUiModel.offersParts: Boolean get() = partScopes(displayableCodes().size, pageCount).size > 1
 
-fun PassUiModel.parts(selection: PartSelection): List<PassPart> = selection.parts(displayableCodes().size, pageCount)
+private fun PassUiModel.codeSnapshots() = displayableCodes().map { PassBarcodeSnapshot(it.format, it.message, it.alternativeText) }
+
+fun PassUiModel.parts(selection: PartSelection): List<PassPart> = selection.parts(codeSnapshots(), pageCount)
 
 /** The code scan of an imported document. It is loading until [isLoaded]. */
 internal data class LoadedScan(val scan: CodeScan?, val isLoaded: Boolean)
@@ -63,7 +65,7 @@ internal fun rememberCodeScan(pass: PassUiModel, codeScan: suspend (String) -> C
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PartPicker(pass: PassUiModel, scan: CodeScan?, selection: PartSelection, onSelect: (PartSelection) -> Unit) {
-    val codes = pass.displayableCodes().map { PassBarcodeSnapshot(it.format, it.message, it.alternativeText) }
+    val codes = pass.codeSnapshots()
     val scopes = partScopes(codes.size, pass.pageCount)
     val scope = selection.scope.takeIf { it in scopes } ?: PartScope.WHOLE
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
