@@ -1,0 +1,110 @@
+package org.ligi.passandroid.export
+
+import org.assertj.core.api.Assertions.assertThat
+import org.junit.Test
+import org.ligi.passandroid.imports.CodeScan
+import org.ligi.passandroid.imports.LocatedCode
+import org.ligi.passandroid.imports.NormalizedRect
+import org.ligi.passandroid.model.pass.PassBarCodeFormat.QR_CODE
+import org.ligi.passandroid.repository.PassBarcodeSnapshot
+
+/**
+ * Failures covered: a page that shows another ticket, a page with an unknown or incomplete scan, a code without a page,
+ * a repeated code, a pass that is not a document, wrong codes on a page, wrong parts for a selection, and equal names.
+ */
+class PassPartTest {
+
+    private val codes = listOf("one", "two", "three").map { PassBarcodeSnapshot(QR_CODE, it, null) }
+
+    private fun at(message: String, page: Int) = LocatedCode(QR_CODE, message, page, NormalizedRect.Full)
+
+    private fun scan(vararg located: LocatedCode, scanned: Set<Int> = setOf(0, 1, 2)) = CodeScan(located.toList(), scanned)
+
+    private fun pageOfSecondCode(scan: CodeScan?) = planPart(PassPart.Code(1), codes, isDocument = true, scan).page
+
+    @Test
+    fun aCodeThatIsAloneOnItsPageKeepsThePage() {
+        val plan = planPart(PassPart.Code(1), codes, isDocument = true, scan(at("one", 0), at("two", 1), at("three", 2)))
+
+        assertThat(plan.codes).containsExactly(codes[1])
+        assertThat(plan.page).isEqualTo(1)
+    }
+
+    @Test
+    fun aPageWithAnotherCodeIsLeftOut() {
+        assertThat(pageOfSecondCode(scan(at("one", 0), at("two", 0)))).isNull()
+        assertThat(pageOfSecondCode(scan(at("two", 1), at("not in the pass", 1)))).isNull()
+    }
+
+    @Test
+    fun aPageThatWasNotScannedCompletelyIsLeftOut() {
+        assertThat(pageOfSecondCode(scan(at("two", 1), scanned = setOf(0, 2)))).isNull()
+        assertThat(pageOfSecondCode(null)).isNull()
+    }
+
+    @Test
+    fun aCodeWithoutALocationHasNoPage() {
+        assertThat(pageOfSecondCode(scan(at("one", 0)))).isNull()
+    }
+
+    @Test
+    fun aRepeatedCodeTakesItsFirstSafePage() {
+        assertThat(pageOfSecondCode(scan(at("one", 0), at("two", 0), at("two", 2), at("two", 1)))).isEqualTo(1)
+    }
+
+    @Test
+    fun theUserCanLeaveThePageOut() {
+        val plan = planPart(PassPart.Code(1, includePage = false), codes, isDocument = true, scan(at("two", 1)))
+
+        assertThat(plan.page).isNull()
+        assertThat(PartSelection(PartScope.SEPARATE, includePage = false).parts(2, 0))
+            .containsExactly(PassPart.Code(0, includePage = false), PassPart.Code(1, includePage = false))
+    }
+
+    @Test
+    fun aPassThatIsNotADocumentNeverHasAPage() {
+        assertThat(planPart(PassPart.Code(1), codes, isDocument = false, scan(at("two", 0))).page).isNull()
+    }
+
+    @Test
+    fun aPagePartHasOnlyTheCodesOfThePage() {
+        val scan = scan(at("one", 0), at("three", 0), at("two", 1), at("not in the pass", 0))
+
+        assertThat(planPart(PassPart.Page(0), codes, isDocument = true, scan)).isEqualTo(PartPlan(listOf(codes[0], codes[2]), 0))
+        assertThat(planPart(PassPart.Page(2), codes, isDocument = true, scan)).isEqualTo(PartPlan(emptyList(), 2))
+        assertThat(planPart(PassPart.Page(1), codes, isDocument = true, null)).isEqualTo(PartPlan(emptyList(), 1))
+    }
+
+    @Test
+    fun theChoicesFollowTheCodesAndPages() {
+        assertThat(partScopes(codeCount = 1, pageCount = 1)).containsExactly(PartScope.WHOLE)
+        assertThat(partScopes(codeCount = 1, pageCount = 0)).containsExactly(PartScope.WHOLE)
+        assertThat(partScopes(3, 0)).containsExactly(PartScope.WHOLE, PartScope.CODE, PartScope.SEPARATE)
+        assertThat(partScopes(0, 3)).containsExactly(PartScope.WHOLE, PartScope.PAGE, PartScope.SEPARATE)
+        assertThat(partScopes(1, 3)).containsExactlyElementsOf(PartScope.entries)
+    }
+
+    @Test
+    fun aSelectionGivesItsParts() {
+        assertThat(PartSelection().parts(3, 3)).containsExactly(PassPart.Whole)
+        assertThat(PartSelection(PartScope.CODE, code = 2).parts(3, 3)).containsExactly(PassPart.Code(2))
+        assertThat(PartSelection(PartScope.PAGE, page = 1).parts(3, 3)).containsExactly(PassPart.Page(1))
+        assertThat(PartSelection(PartScope.SEPARATE).parts(2, 3)).containsExactly(PassPart.Code(0), PassPart.Code(1))
+        assertThat(PartSelection(PartScope.SEPARATE, separateByPage = true).parts(2, 2)).containsExactly(PassPart.Page(0), PassPart.Page(1))
+        assertThat(PartSelection(PartScope.SEPARATE).parts(1, 2)).containsExactly(PassPart.Page(0), PassPart.Page(1))
+    }
+
+    @Test
+    fun aSelectionThatThePassDoesNotOfferGivesTheWholePass() {
+        assertThat(PartSelection(PartScope.CODE, code = 2).parts(1, 1)).containsExactly(PassPart.Whole)
+        assertThat(PartSelection(PartScope.PAGE).parts(3, 0)).containsExactly(PassPart.Whole)
+        assertThat(PartSelection(PartScope.CODE, code = 5).parts(2, 0)).containsExactly(PassPart.Code(1))
+    }
+
+    @Test
+    fun fileBaseNamesAreSafeAndNeverEmpty() {
+        assertThat(exportBaseName("Rock / Pop:  2027")).isEqualTo("Rock Pop 2027")
+        assertThat(exportBaseName("..")).isEqualTo("pass")
+        assertThat(exportBaseName(null)).isEqualTo("pass")
+    }
+}
