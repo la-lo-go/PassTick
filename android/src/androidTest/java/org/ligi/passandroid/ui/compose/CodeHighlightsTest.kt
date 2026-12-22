@@ -374,6 +374,8 @@ class CodeHighlightsTest {
         composeRule.onNodeWithContentDescription("Pass code. Hold or tap to enlarge").performClick()
         assertExpanded("Seat 3")
 
+        // The element of a page comes when that page is scanned.
+        composeRule.waitUntil(90_000) { composeRule.onAllNodesWithText("Jump to page 3").fetchSemanticsNodes().isNotEmpty() }
         val jump = composeRule.onNodeWithText("Jump to page 3").performScrollTo()
         // It is in the row of the code label and has the minimum touch target.
         val label = composeRule.onNodeWithText("Code 3 of 3").fetchSemanticsNode().boundsInRoot
