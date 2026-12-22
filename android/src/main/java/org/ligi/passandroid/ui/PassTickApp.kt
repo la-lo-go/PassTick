@@ -715,7 +715,8 @@ fun PassTickApp(
                 },
             )
         }
-        state.pendingCalendarUpdate?.let { pending ->
+        // A locked app keeps the question until the unlock.
+        state.pendingCalendarUpdate?.takeUnless { appLocked }?.let { pending ->
             CalendarUpdateDialog(
                 update = pending,
                 onUpdate = {

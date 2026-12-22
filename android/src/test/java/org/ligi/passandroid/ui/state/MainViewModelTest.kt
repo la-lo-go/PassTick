@@ -930,7 +930,7 @@ class MainViewModelTest {
         val state = saveDates("2030-06-02T10:00:00Z", "2030-06-02T12:00:00Z", platform, AppAction.UpdateCalendarEvent)
 
         assertThat(state.message).isEqualTo("string-${R.string.message_calendar_event_update_failed}")
-        assertThat(state.calendarRevision).isZero
+        assertThat(state.calendarRevision).isEqualTo(1)
     }
 
     /** Saves the dates on a pass from 2030-05-01 10:00 to 12:00 UTC, then runs the answer to the question. */

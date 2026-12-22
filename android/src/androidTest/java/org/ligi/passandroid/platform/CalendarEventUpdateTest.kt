@@ -12,10 +12,12 @@ import org.assertj.core.api.Assertions.assertThat
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
+import java.util.TimeZone
 
 private const val ACCOUNT = "passtick-test"
 private const val HOUR = 3_600_000L
 private const val BEGIN = 1_900_000_000_000L
+private const val MIDNIGHT_UTC = BEGIN - BEGIN % (24 * HOUR)
 
 class CalendarEventUpdateTest {
     private val context = ApplicationProvider.getApplicationContext<android.content.Context>()
@@ -41,20 +43,23 @@ class CalendarEventUpdateTest {
     @Test
     fun findsAndMovesTheEventOfThePass() {
         val id = addEvent("Note before\nOpen pass: passtick://pass/abc_1.\nNote after") {
-            put(Events.ALL_DAY, 0)
+            put(Events.DTSTART, MIDNIGHT_UTC)
+            put(Events.DTEND, MIDNIGHT_UTC + 24 * HOUR)
+            put(Events.ALL_DAY, 1)
             put(Events.TITLE, "Own title")
         }
 
-        assertThat(actions.findCalendarEvents("abc_1")).containsExactly(CalendarEventRef(id, BEGIN, BEGIN + HOUR))
-        assertThat(actions.isCalendarEventPresent("abc_1", BEGIN)).isTrue()
-        assertThat(actions.isCalendarEventPresent("abc_1", BEGIN + HOUR)).isFalse()
+        assertThat(actions.findCalendarEvents("abc_1"))
+            .containsExactly(CalendarEventRef(id, MIDNIGHT_UTC, MIDNIGHT_UTC + 24 * HOUR))
+        assertThat(actions.isCalendarEventPresent("abc_1", MIDNIGHT_UTC)).isTrue()
+        assertThat(actions.isCalendarEventPresent("abc_1", MIDNIGHT_UTC + HOUR)).isFalse()
         assertThat(actions.updateCalendarEvents(listOf(id), BEGIN + 24 * HOUR, BEGIN + 26 * HOUR)).isTrue()
 
         assertThat(actions.findCalendarEvents("abc_1"))
             .containsExactly(CalendarEventRef(id, BEGIN + 24 * HOUR, BEGIN + 26 * HOUR))
         resolver.query(
             ContentUris.withAppendedId(Events.CONTENT_URI, id),
-            arrayOf(Events.TITLE, Events.ALL_DAY, Events.DESCRIPTION),
+            arrayOf(Events.TITLE, Events.ALL_DAY, Events.DESCRIPTION, Events.EVENT_TIMEZONE),
             null,
             null,
             null,
@@ -63,8 +68,19 @@ class CalendarEventUpdateTest {
             assertThat(it.getString(0)).isEqualTo("Own title")
             assertThat(it.getInt(1)).isZero
             assertThat(it.getString(2)).contains("Note after")
+            assertThat(it.getString(3)).isEqualTo(TimeZone.getDefault().id)
         }
         assertThat(actions.isCalendarEventPresent("abc_1", BEGIN + 24 * HOUR)).isTrue()
+    }
+
+    @Test
+    fun updatesTheOtherEventsAfterAFailedOne() {
+        val id = addEvent("Open pass: passtick://pass/abc_1")
+
+        assertThat(actions.updateCalendarEvents(listOf(Long.MAX_VALUE, id), BEGIN + HOUR, BEGIN + 2 * HOUR)).isFalse()
+
+        assertThat(actions.findCalendarEvents("abc_1"))
+            .containsExactly(CalendarEventRef(id, BEGIN + HOUR, BEGIN + 2 * HOUR))
     }
 
     @Test

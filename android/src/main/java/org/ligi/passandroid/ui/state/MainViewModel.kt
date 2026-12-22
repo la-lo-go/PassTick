@@ -972,7 +972,8 @@ class MainViewModel(
                     platformActions.updateCalendarEvents(pending.eventIds, pending.beginTimeMillis, pending.endTimeMillis)
                 }
             }.getOrDefault(false)
-            if (updated) calendarRevision.value++
+            // A failed update can still have moved some of the events.
+            calendarRevision.value++
             message.value = strings.resolve(
                 if (updated) R.string.message_calendar_event_updated else R.string.message_calendar_event_update_failed,
             )

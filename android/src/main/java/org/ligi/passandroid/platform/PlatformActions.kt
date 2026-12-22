@@ -120,9 +120,10 @@ class AndroidPlatformActions(
             put(CalendarContract.Events.EVENT_TIMEZONE, TimeZone.getDefault().id)
             put(CalendarContract.Events.ALL_DAY, 0)
         }
+        // Each event gets its attempt, so one failure does not stop the others.
         return eventIds.map { id ->
             val event = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id)
-            context.contentResolver.update(event, values, null, null) == 1
+            runCatching { context.contentResolver.update(event, values, null, null) == 1 }.getOrDefault(false)
         }.all { it }
     }
 
