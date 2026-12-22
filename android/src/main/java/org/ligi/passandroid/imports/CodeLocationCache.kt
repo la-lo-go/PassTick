@@ -12,14 +12,14 @@ internal object CodeLocationCache {
     /**
      * The stored pages of [sourceKey], then a scan of the pages that are left. [onPage] gets the stored pages
      * first and then the scan after each new page. A page fails if [scanPage] returns null or throws, also
-     * without memory. A failed page is not scanned, so the next call tries it again. Pages are stored only while
-     * the pass exists.
+     * without memory. A failed page is not scanned, so the next call tries it again. The scan stops without the
+     * last page if [isCurrent] is false, because the pass or its source changed.
      */
     suspend fun load(
         file: File,
         sourceKey: String,
         pageCount: Int,
-        passExists: () -> Boolean,
+        isCurrent: () -> Boolean,
         onPage: suspend (CodeScan) -> Unit = {},
         scanPage: suspend (Int) -> List<LocatedCode>?,
     ): CodeScan {
@@ -28,8 +28,9 @@ internal object CodeLocationCache {
         for (page in 0 until minOf(pageCount, DocumentImportProcessor.MAX_DETECTION_PAGES)) {
             if (page in scan.scannedPages) continue
             val codes = codesOrNull(page, scanPage) ?: continue
+            if (!isCurrent()) break
             scan = CodeScan((scan.codes + codes).sortedBy { it.pageIndex }, scan.scannedPages + page)
-            if (passExists()) write(file, sourceKey, scan)
+            write(file, sourceKey, scan)
             onPage(scan)
         }
         return scan

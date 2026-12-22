@@ -445,8 +445,10 @@ class FilePassRepository(
         val source = pdf ?: bestArtworkFile(directory, PassArtworkKind.STRIP) ?: return onPage(CodeScan(emptyList(), emptySet()))
         val pageCount = if (pdf != null) DocumentImportProcessor.pdfPageCount(pdf) else 1
         require(pageCount > 0) { "Cannot read the pass document" }
-        val sourceKey = "${source.name}:${source.length()}:${source.lastModified()}"
-        CodeLocationCache.load(codeLocationCacheFile(id), sourceKey, pageCount, directory::isDirectory, onPage) { index ->
+        fun key() = "${source.name}:${source.length()}:${source.lastModified()}"
+        val sourceKey = key()
+        val isCurrent = { directory.isDirectory && key() == sourceKey }
+        CodeLocationCache.load(codeLocationCacheFile(id), sourceKey, pageCount, isCurrent, onPage) { index ->
             scanPage(index) {
                 if (pdf == null) return@scanPage DocumentImportProcessor.decodeNormalizedBitmap(source)
                 val width = if (index == 0) DocumentImportProcessor.MAX_DIMENSION else DocumentImportProcessor.DETECTION_WIDTH_PX

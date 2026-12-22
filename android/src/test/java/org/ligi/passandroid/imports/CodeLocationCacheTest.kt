@@ -24,10 +24,10 @@ class CodeLocationCacheTest {
     private fun load(
         file: File,
         pageCount: Int,
-        exists: Boolean = true,
+        current: () -> Boolean = { true },
         onPage: (CodeScan) -> Unit = {},
         scanPage: (Int) -> List<LocatedCode>?,
-    ) = runBlocking { CodeLocationCache.load(file, "key", pageCount, { exists }, { onPage(it) }) { scanPage(it) } }
+    ) = runBlocking { CodeLocationCache.load(file, "key", pageCount, current, { onPage(it) }) { scanPage(it) } }
 
     private fun page(index: Int) = listOf(code.copy(pageIndex = index))
 
@@ -79,10 +79,27 @@ class CodeLocationCacheTest {
     }
 
     @Test
+    fun aChangedSourceStopsTheScan() {
+        val file = File(folder.root, "entry.json")
+        var current = true
+        val scanned = mutableListOf<Int>()
+
+        val scan = load(file, 3, current = { current }) {
+            scanned += it
+            current = it == 0
+            page(it)
+        }
+
+        assertThat(scanned).containsExactly(0, 1)
+        assertThat(scan.scannedPages).containsExactly(0)
+        assertThat(CodeLocationCache.read(file, "key")?.scannedPages).containsExactly(0)
+    }
+
+    @Test
     fun aDeletedPassGetsNoEntry() {
         val file = File(folder.root, "entry.json")
 
-        load(file, 1, exists = false) { emptyList() }
+        load(file, 1, current = { false }) { emptyList() }
 
         assertThat(file).doesNotExist()
     }
