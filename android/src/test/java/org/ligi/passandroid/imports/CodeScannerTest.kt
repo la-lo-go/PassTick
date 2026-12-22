@@ -6,6 +6,7 @@ import com.google.zxing.MultiFormatWriter
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.data.Offset.offset
 import org.junit.Test
+import org.ligi.passandroid.model.pass.PassBarCodeFormat
 
 /**
  * Failures covered: a 1D code away from the middle row, several 1D codes, a grid, an Aztec code away from the
@@ -174,6 +175,40 @@ class CodeScannerTest {
         assertThat(missed).isEmpty()
     }
 
+    // The counts for a scan without tiles are those of the scan at 400de669.
+    @Test
+    fun severalPdf417CodesAreReadAtEachTurn() {
+        val column = List(3) { 300 to 150 + it * 700 }
+        val grid = List(6) { 100 + it % 2 * 750 to 150 + it / 2 * 700 }
+        val cases = listOf(column to listOf(3, 3, 3, 3), grid to listOf(6, 6, 6, 5))
+
+        cases.forEach { (places, minimum) ->
+            listOf(0, 90, 180, 270).forEachIndexed { index, turn ->
+                val codes = places.mapIndexed { i, (x, y) ->
+                    Drawn("PDF417-TICKET-$i", BarcodeFormat.PDF_417, x, y, 500, 170, turn)
+                }
+                val page = page(*codes.toTypedArray(), width = 1600, height = 2264)
+                val name = "${places.size} codes at $turn"
+                val fast = CodeScanner.scan(page, 0, false)
+                val full = CodeScanner.scan(page, 0, true)
+
+                assertThat(fast.map { it.message }.distinct().size).describedAs(name).isGreaterThanOrEqualTo(minimum[index])
+                assertThat(full.map { it.message }).describedAs(name)
+                    .containsExactlyInAnyOrder(*codes.map { it.message }.toTypedArray())
+                codes.forEach { drawn ->
+                    val bounds = full.single { it.message == drawn.message }.bounds
+                    val expected = drawn.bounds(page)
+                    assertThat((bounds.left + bounds.right) / 2).describedAs("$name x")
+                        .isBetween(expected.left, expected.right)
+                    assertThat((bounds.top + bounds.bottom) / 2).describedAs("$name y")
+                        .isBetween(expected.top, expected.bottom)
+                    assertThat(bounds.width * bounds.height).describedAs("$name size")
+                        .isLessThan(2 * expected.width * expected.height)
+                }
+            }
+        }
+    }
+
     @Test
     fun aGreyAztecCodeAwayFromTheCenterIsFound() =
         assertScan(true, Drawn("aztec-grey", BarcodeFormat.AZTEC, 60, 80, 110, dark = 140.toByte()))
@@ -184,6 +219,17 @@ class CodeScannerTest {
         val page = page(aztec, background = 120)
 
         assertFinds(CodeScanner.scan(page, 0, true), page, aztec)
+    }
+
+    @Test
+    fun aReaderErrorFailsAFullScanAndKeepsTheCodesOfAFastScan() {
+        val page = page(Drawn("kept", BarcodeFormat.QR_CODE, 200, 300, 300))
+        var reads = 0
+        val failLater = { if (++reads == 3) throw IllegalStateException("reader") }
+
+        assertThat(CodeScanner.scan(page, 0, false, beforeRead = failLater).map { it.message }).containsExactly("kept")
+        reads = 0
+        assertThat(runCatching { CodeScanner.scan(page, 0, true, beforeRead = failLater) }.isFailure).isTrue()
     }
 
     @Test
@@ -202,6 +248,27 @@ class CodeScannerTest {
                 assertThat(code.bounds.right).describedAs("gap $gap").isCloseTo(drawn.bounds(page).right, offset(0.01f))
             }
         }
+    }
+
+    @Test
+    fun onlyABarCodeFullyInsideAPdf417CodeIsDropped() {
+        fun code(format: PassBarCodeFormat, left: Float, right: Float) =
+            LocatedCode(format, "$format $left", 0, NormalizedRect(left, 0.4f, right, 0.5f))
+        val pdf417 = code(PassBarCodeFormat.PDF_417, 0.2f, 0.6f)
+        val inside = code(PassBarCodeFormat.ITF, 0.3f, 0.5f)
+        val overlapping = code(PassBarCodeFormat.ITF, 0.5f, 0.7f)
+        val qrInside = code(PassBarCodeFormat.QR_CODE, 0.3f, 0.4f)
+
+        assertThat(CodeScanner.withoutBarsInPdf417(listOf(inside, pdf417, overlapping, qrInside)))
+            .containsExactly(pdf417, overlapping, qrInside)
+    }
+
+    @Test
+    fun aBarCodeBesideAPdf417CodeStays() {
+        val page = page(Drawn("PDF417-BESIDE", BarcodeFormat.PDF_417, 100, 150, 500, 170), bar("BAR-BESIDE", 240, 700))
+
+        assertThat(CodeScanner.scan(page, 0, true).map { it.message })
+            .containsExactlyInAnyOrder("PDF417-BESIDE", "BAR-BESIDE")
     }
 
     @Test
