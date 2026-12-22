@@ -6,6 +6,14 @@ import android.graphics.Color
 import android.graphics.pdf.PdfDocument
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.TouchInjectionScope
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.onNodeWithTag
+import org.ligi.passandroid.repository.PassArtworkKind
+import org.ligi.passandroid.repository.PassUpdate
+import org.ligi.passandroid.ui.state.ImportReviewAction
+import org.ligi.passandroid.ui.state.PassArtworkUiModel
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -287,7 +295,7 @@ class CodeHighlightsTest {
         // A finger moves a little during a tap. The zoomed page must not take this as a pan.
         highlight(2).performTouchInput {
             down(center)
-            moveBy(androidx.compose.ui.geometry.Offset(2f, 2f))
+            moveBy(Offset(2f, 2f))
             up()
         }
         assertExpanded("Seat 2")
@@ -334,17 +342,7 @@ class CodeHighlightsTest {
         composeRule.setContent {
             PassTheme(ThemeMode.LIGHT) {
                 ImportReviewScreen(
-                    ImportReviewUiState(
-                        draftId = "draft",
-                        source = ImportSource.IMAGE,
-                        title = "Ticket",
-                        accentColor = Color.BLUE,
-                        suggestedAccentColor = Color.BLUE,
-                        pageCount = 1,
-                        previewPng = png.toByteArray(),
-                        detectedCodes = emptyList(),
-                        selectedCodeIndices = emptySet(),
-                    ),
+                    reviewState(png.toByteArray()),
                     onAction = {},
                 )
             }
@@ -391,6 +389,152 @@ class CodeHighlightsTest {
 
         assertThat(composeRule.onAllNodesWithText("Jump to page", substring = true).fetchSemanticsNodes()).isEmpty()
     }
+
+    @Test
+    fun aCropOfThePhotoNeedsANewScanAndOtherChangesDoNot() {
+        val stored = stored("highlights-crop")
+        val photo = Bitmap.createBitmap(PAGE_WIDTH, PAGE_HEIGHT, Bitmap.Config.ARGB_8888)
+        photo.eraseColor(Color.WHITE)
+        qr("cropped-ticket", x = 200, y = 200, size = 200).draw(Canvas(photo))
+        val strip = File(stored.directory, "strip.jpg")
+        strip.outputStream().use { photo.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        fun photoPass(notes: String) = PassUiModel(
+            id = stored.id,
+            description = "Photo",
+            creator = null,
+            type = PassType.EVENT,
+            accentColor = 0xFF2859C5.toInt(),
+            barcodeFormat = PassBarCodeFormat.QR_CODE,
+            barcodeMessage = "cropped-ticket",
+            barcodeAlternativeText = null,
+            fields = emptyList(),
+            locations = emptyList(),
+            calendarEvent = null,
+            notes = notes,
+            importSource = ImportSource.IMAGE,
+            artwork = listOf(PassArtworkUiModel(PassArtworkKind.STRIP, bestArtworkBytes(stored.directory))),
+        )
+        var pass by mutableStateOf(photoPass(""))
+        var scans = 0
+        composeRule.setContent {
+            PassTheme(ThemeMode.LIGHT) {
+                PassDetailScreen(
+                    pass = pass,
+                    codeLocations = { id ->
+                        scans++
+                        stored.repository.locateCodes(id).getOrThrow()
+                    },
+                    onAction = {},
+                )
+            }
+        }
+        waitForDescription("Code 1 on the document")
+        val before = locate(stored).single()
+        val cache = File(context.cacheDir, "code-locations/highlights-crop.json")
+        cache.setLastModified(1_000)
+
+        runBlocking {
+            stored.repository.setNotes(stored.id, "Gate 4")
+            stored.repository.recordUse(stored.id)
+        }
+        pass = photoPass("Gate 4")
+        composeRule.waitForIdle()
+        locate(stored)
+
+        assertThat(scans).isEqualTo(1)
+        assertThat(cache.lastModified()).isEqualTo(1_000)
+
+        val crop = NormalizedRect(0.25f, 0.2f, 0.75f, 0.6f)
+        runBlocking {
+            stored.repository.update(
+                stored.id,
+                PassUpdate(
+                    description = "Photo",
+                    creator = "",
+                    type = PassType.EVENT,
+                    accentColor = 0,
+                    fields = emptyList(),
+                    artworkCrops = mapOf(PassArtworkKind.STRIP to crop),
+                ),
+            )
+        }
+        pass = photoPass("Gate 4")
+        composeRule.waitUntil(30_000) { scans == 2 }
+        composeRule.waitForIdle()
+
+        val after = locate(stored).single()
+        assertThat(after.bounds.width).isCloseTo(before.bounds.width / crop.width, offset(TOLERANCE))
+        assertThat(after.bounds.left).isCloseTo((before.bounds.left - crop.left) / crop.width, offset(TOLERANCE))
+        assertThat(after.bounds.top).isCloseTo((before.bounds.top - crop.top) / crop.height, offset(TOLERANCE))
+        waitForDescription("Code 1 on the document")
+        capture("t1-highlight-after-crop")
+    }
+
+    private fun bestArtworkBytes(directory: File): ByteArray =
+        checkNotNull(directory.listFiles { file -> file.name.startsWith("strip") }).single().readBytes()
+
+    @Test
+    fun aPinchAndACornerDragStillCropInTheImportReview() {
+        val image = Bitmap.createBitmap(PAGE_WIDTH, PAGE_WIDTH, Bitmap.Config.ARGB_8888)
+        image.eraseColor(Color.MAGENTA)
+        val png = java.io.ByteArrayOutputStream().also { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val crops = mutableListOf<NormalizedRect>()
+        composeRule.setContent {
+            PassTheme(ThemeMode.LIGHT) {
+                ImportReviewScreen(
+                    reviewState(png.toByteArray()).copy(cropEditing = true),
+                    onAction = { if (it is ImportReviewAction.SetCrop) crops += it.crop },
+                )
+            }
+        }
+        composeRule.onNode(isRoot()).performTouchInput { pinchOut(0.3f) }
+        composeRule.waitForIdle()
+        assertThat(crops.last().width).isLessThan(0.9f)
+
+        val pinched = crops.size
+        // The buttons of the preview cover the top left handle after the zoom.
+        composeRule.onNodeWithTag("crop_corner_BottomRight").performTouchInput { swipe(center, center - Offset(100f, 80f)) }
+        composeRule.waitForIdle()
+        assertThat(crops.size).isGreaterThan(pinched)
+        assertThat(crops.last().right).isLessThan(crops[pinched - 1].right)
+    }
+
+    @Test
+    fun aPinchAndACornerDragStillCropInTheEditor() {
+        val image = Bitmap.createBitmap(PAGE_WIDTH, PAGE_WIDTH, Bitmap.Config.ARGB_8888)
+        image.eraseColor(Color.MAGENTA)
+        var done: NormalizedRect? = null
+        composeRule.setContent {
+            PassTheme(ThemeMode.LIGHT) { CropDialog(image, NormalizedRect.Full, onDone = { done = it }, onCancel = {}) }
+        }
+        composeRule.onNode(isRoot() and hasAnyDescendant(hasText("Done"))).performTouchInput { pinchOut(0.5f) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("crop_corner_TopLeft").performTouchInput { swipe(center, center + Offset(100f, 80f)) }
+        composeRule.onNodeWithText("Done").performClick()
+
+        val crop = checkNotNull(done)
+        assertThat(crop.right).isLessThan(0.95f)
+        assertThat(crop.left).isGreaterThan(1f - crop.right)
+    }
+
+    private fun TouchInjectionScope.pinchOut(y: Float) = pinch(
+        percentOffset(0.4f, y),
+        percentOffset(0.2f, y),
+        percentOffset(0.6f, y),
+        percentOffset(0.8f, y),
+    )
+
+    private fun reviewState(png: ByteArray) = ImportReviewUiState(
+        draftId = "draft",
+        source = ImportSource.IMAGE,
+        title = "Ticket",
+        accentColor = Color.BLUE,
+        suggestedAccentColor = Color.BLUE,
+        pageCount = 1,
+        previewPng = png,
+        detectedCodes = emptyList(),
+        selectedCodeIndices = emptySet(),
+    )
 
     private fun capture(name: String) {
         composeRule.waitForIdle()
