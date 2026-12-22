@@ -18,6 +18,7 @@ import org.ligi.passandroid.model.createPassMoshi
 import org.ligi.passandroid.model.pass.BarCode
 import org.ligi.passandroid.model.pass.PassField
 import org.ligi.passandroid.model.pass.PassImpl
+import org.ligi.passandroid.model.pass.PassLocation
 import java.io.File
 import java.util.UUID
 
@@ -88,6 +89,8 @@ internal fun partContent(source: PassSnapshot, plan: PartPlan, page: PartPage?, 
         notes = "",
         description = source.description.takeIf(::isSafe).orEmpty(),
         fields = source.fields.filter { isSafe(it.label) && isSafe(it.value) },
+        creator = source.creator?.takeIf(::isSafe),
+        locations = source.locations.map { location -> location.copy(name = location.name?.takeIf(::isSafe)) },
     )
     return PartContent(pass, page)
 }
@@ -107,6 +110,14 @@ internal fun writePartDirectory(directory: File, pass: PassImpl, content: PartCo
         BarCode(checkNotNull(code.format), code.message.orEmpty()).apply { alternativeText = code.alternativeText }
     }
     pass.description = part.description
+    pass.creator = part.creator
+    pass.locations = part.locations.map { location ->
+        PassLocation().apply {
+            name = location.name
+            lat = location.latitude
+            lon = location.longitude
+        }
+    }
     pass.fields = part.fields.map { PassField(it.key, it.label, it.value, it.hidden, it.hint) }.toMutableList()
     pass.barCode = codes.firstOrNull()
     pass.barCodes = codes.drop(1).toMutableList()

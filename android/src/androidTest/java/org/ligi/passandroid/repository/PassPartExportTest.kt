@@ -34,6 +34,7 @@ import org.ligi.passandroid.model.pass.BarCode
 import org.ligi.passandroid.model.pass.PassBarCodeFormat
 import org.ligi.passandroid.model.pass.PassField
 import org.ligi.passandroid.model.pass.PassImpl
+import org.ligi.passandroid.model.pass.PassLocation
 import org.ligi.passandroid.platform.AndroidPlatformActions
 import org.ligi.passandroid.platform.PassImageExporter
 import org.ligi.passandroid.platform.createDownload
@@ -361,6 +362,8 @@ class PassPartExportTest {
     fun aPartFileHasNoTextOfAnotherTicket() {
         val stored = stored("part-text", TICKETS, description = "Concert ticket-three") {
             fields = mutableListOf(PassField(null, "Seat", "12", false), PassField(null, "Friend", "ticket-two", true))
+            creator = "Seller ticket-two"
+            locations = listOf(PassLocation().apply { name = "Door ticket-three" })
         }
 
         val json = File(stored.export(stored.code(0)), "main.json").readText()

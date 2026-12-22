@@ -74,6 +74,21 @@ class PassPartContentTest {
     }
 
     @Test
+    fun theCreatorAndThePlaceNamesFollowTheSameRule() {
+        val source = part().copy(
+            barcodes = listOf(own, other),
+            creator = "Seller ticket-two",
+            locations = listOf(PassLocationSnapshot("Gate A-2", 1.0, 2.0), PassLocationSnapshot("Arena", 3.0, 4.0)),
+        )
+
+        val part = partContent(source, PartPlan(listOf(own), null), null, emptyList()).pass
+
+        assertThat(part.creator).isNull()
+        assertThat(part.locations)
+            .containsExactly(PassLocationSnapshot(null, 1.0, 2.0), PassLocationSnapshot("Arena", 3.0, 4.0))
+    }
+
+    @Test
     fun aDescriptionWithATextOfAnotherCodeGoesAway() {
         assertThat(part("Concert").description).isEqualTo("Concert")
         assertThat(part("Concert A-2").description).isEmpty()
