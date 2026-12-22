@@ -272,7 +272,7 @@ class PassPartExportTest {
 
         val files = TICKETS.indices.map {
             val uri = runBlocking { stored.repository.prepareShare(stored.pass.id, stored.code(it)).getOrThrow() }
-            val archive = File(context.cacheDir, "share/${stored.pass.id}/${uri.lastPathSegment}")
+            val archive = File(context.cacheDir, uri.path!!.substringAfter("/"))
             val unpacked = File(context.cacheDir, "part-separate-$it").apply { deleteRecursively() }
             ZipFile(archive).extractAll(unpacked.path)
             uri.lastPathSegment to unpacked.readPass().messages()
@@ -280,6 +280,20 @@ class PassPartExportTest {
 
         assertThat(files.map { it.first }).containsExactly("Concert Code 1.espass", "Concert Code 2.espass", "Concert Code 3.espass")
         assertThat(files.map { it.second }).containsExactly(listOf("ticket-one"), listOf("ticket-two"), listOf("ticket-three"))
+    }
+
+    @Test
+    fun aSecondShareDoesNotRewriteTheFirstFile() {
+        val stored = stored("part-twice", TICKETS)
+        stored.writeDocument(TICKETS.map(::listOf))
+        fun share() = runBlocking { stored.repository.prepareShare(stored.pass.id, stored.code(0)).getOrThrow() }
+
+        val first = share()
+        val bytes = context.contentResolver.openInputStream(first)!!.use { it.readBytes() }
+        val second = share()
+
+        assertThat(second).isNotEqualTo(first)
+        assertThat(context.contentResolver.openInputStream(first)!!.use { it.readBytes() }).isEqualTo(bytes)
     }
 
     @Test

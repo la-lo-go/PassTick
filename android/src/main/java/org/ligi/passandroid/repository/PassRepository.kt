@@ -510,8 +510,10 @@ class FilePassRepository(
 
     /** Zips [part] of the pass into [target]. The whole pass is the pass directory; a part is built from new files. */
     private suspend fun writePassFile(id: String, part: PassPart, target: File) {
-        if (part == PassPart.Whole) return zip(passStore.getPathForID(id), target)
-        val content = buildPart(id, part)
+        if (part == PassPart.Whole) zip(passStore.getPathForID(id), target) else writePartFile(id, buildPart(id, part), target)
+    }
+
+    private fun writePartFile(id: String, content: PartContent, target: File) {
         val source = passStore.getPassbookForId(id) as? PassImpl ?: error("Pass not found")
         val staging = File(context.cacheDir, "$PART_CACHE_DIR/${content.pass.id}").apply { mkdirs() }
         try {
@@ -927,8 +929,10 @@ class FilePassRepository(
             val original = File(passStore.getPathForID(id), ORIGINAL_SOURCE_FILE_NAME)
             val target = when {
                 part != PassPart.Whole -> {
-                    val name = context.partFileName(storedSnapshot(id).description, part)
-                    File(context.cacheDir, "share/$id/$name.espass").also { writePassFile(id, part, it) }
+                    // The new id gives each share its own folder, so a receiver keeps the file that it got.
+                    val content = buildPart(id, part)
+                    val name = context.partFileName(content.pass.description, part)
+                    File(context.cacheDir, "share/${content.pass.id}/$name.espass").also { writePartFile(id, content, it) }
                 }
                 original.isFile -> original
                 else -> File(context.cacheDir, "share/$id.espass").also { writePassFile(id, part, it) }
