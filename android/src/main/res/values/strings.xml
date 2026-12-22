@@ -446,6 +446,7 @@
     <string name="export_part_include_photo">Include the photo</string>
     <string name="export_part_check_page">Check that the page shows only this ticket.</string>
     <string name="export_part_unsigned">A part is a copy without the issuer signature.</string>
+    <string name="export_part_failed">This part cannot be exported.</string>
     <plurals name="export_part_files">
         <item quantity="one">%d file</item>
         <item quantity="other">%d files</item>

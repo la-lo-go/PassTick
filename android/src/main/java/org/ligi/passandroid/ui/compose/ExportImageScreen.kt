@@ -180,7 +180,7 @@ fun ExportImageScreen(
                     Box(Modifier.fillMaxWidth().weight(1f).padding(12.dp), contentAlignment = Alignment.Center) {
                         // The key drops the image of the former part at once.
                         when {
-                            failed -> Text(stringResource(R.string.app_export_failed))
+                            failed -> Text(stringResource(R.string.export_part_failed))
                             shown == null -> LoadingIndicator()
                             else -> key(part) { ExportPreview(shown, request, Modifier.fillMaxSize()) }
                         }
