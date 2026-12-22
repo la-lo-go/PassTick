@@ -139,7 +139,7 @@ class CodeHighlightsTest {
     }
 
     private fun locate(stored: Stored): List<LocatedCode> =
-        runBlocking { stored.repository.locateCodes(stored.id).getOrThrow() }
+        runBlocking { stored.repository.locateCodes(stored.id).getOrThrow().codes }
 
     private fun assertPlace(code: LocatedCode, drawn: Drawn) {
         val expected = drawn.bounds
@@ -236,7 +236,7 @@ class CodeHighlightsTest {
                 PassDetailScreen(
                     pass = pass,
                     documentPages = { id, page, width -> stored.repository.renderDocumentPage(id, page, width).getOrNull() },
-                    codeLocations = { id -> stored.repository.locateCodes(id).getOrThrow() },
+                    codeLocations = { id -> stored.repository.locateCodes(id).getOrThrow().codes },
                     showCodeHighlights = showHighlights,
                     onAction = { action ->
                         actions += action
@@ -422,7 +422,7 @@ class CodeHighlightsTest {
                     pass = pass,
                     codeLocations = { id ->
                         scans++
-                        stored.repository.locateCodes(id).getOrThrow()
+                        stored.repository.locateCodes(id).getOrThrow().codes
                     },
                     onAction = {},
                 )

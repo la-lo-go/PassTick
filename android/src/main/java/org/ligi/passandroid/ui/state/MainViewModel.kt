@@ -348,7 +348,7 @@ class MainViewModel(
     }
 
     val codeLocations = PassCodeLocations { passId ->
-        passRepository.locateCodes(passId).getOrDefault(emptyList())
+        passRepository.locateCodes(passId).getOrNull()?.codes.orEmpty()
     }
 
     suspend fun createPass(draft: PassDraft): Result<PassSnapshot> {

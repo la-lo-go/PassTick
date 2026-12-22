@@ -8,11 +8,31 @@ import java.io.File
 /** Stores the codes of one document. [read] returns null when a new scan is necessary. */
 internal object CodeLocationCache {
 
-    fun read(file: File, sourceKey: String): List<LocatedCode>? = runCatching {
+    /**
+     * The stored scan of [sourceKey], or else a new scan. [scanPage] returns null for a page that fails. Only a
+     * scan without a failed page is stored, and only while the pass exists.
+     */
+    suspend fun load(
+        file: File,
+        sourceKey: String,
+        pageCount: Int,
+        passExists: () -> Boolean,
+        scanPage: suspend (Int) -> List<LocatedCode>?,
+    ): CodeScan {
+        read(file, sourceKey)?.let { return it }
+        val pages = (0 until minOf(pageCount, DocumentImportProcessor.MAX_DETECTION_PAGES)).associateWith { scanPage(it) }
+        val scanned = pages.mapNotNull { (index, codes) -> codes?.let { index to it } }.toMap()
+        val scan = CodeScan(scanned.values.flatten(), scanned.keys)
+        if (scanned.size == pages.size && passExists()) write(file, sourceKey, scan)
+        return scan
+    }
+
+    fun read(file: File, sourceKey: String): CodeScan? = runCatching {
         val json = JSONObject(file.readText())
         if (json.getString("key") != sourceKey) return null
         val codes = json.getJSONArray("codes")
-        List(codes.length()) { index ->
+        val pages = json.getJSONArray("pages")
+        val list = List(codes.length()) { index ->
             val code = codes.getJSONObject(index)
             val bounds = code.getJSONArray("bounds")
             fun bound(i: Int) = bounds.getDouble(i).toFloat()
@@ -23,12 +43,13 @@ internal object CodeLocationCache {
                 NormalizedRect(bound(0), bound(1), bound(2), bound(3)),
             )
         }
+        CodeScan(list, List(pages.length()) { pages.getInt(it) }.toSet())
     }.getOrNull()
 
     /** A failed write only costs a new scan later. */
-    fun write(file: File, sourceKey: String, codes: List<LocatedCode>) {
+    fun write(file: File, sourceKey: String, scan: CodeScan) {
         val array = JSONArray()
-        codes.forEach { code ->
+        scan.codes.forEach { code ->
             val bounds = code.bounds
             array.put(
                 JSONObject()
@@ -47,7 +68,8 @@ internal object CodeLocationCache {
         }
         runCatching {
             file.parentFile?.mkdirs()
-            file.writeText(JSONObject().put("key", sourceKey).put("codes", array).toString())
+            val json = JSONObject().put("key", sourceKey).put("codes", array).put("pages", JSONArray(scan.scannedPages.toList()))
+            file.writeText(json.toString())
         }
     }
 }

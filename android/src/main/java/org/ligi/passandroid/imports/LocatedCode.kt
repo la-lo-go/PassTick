@@ -9,3 +9,9 @@ data class LocatedCode(
     val pageIndex: Int,
     val bounds: NormalizedRect,
 )
+
+/**
+ * The codes of a document. A page is not in [scannedPages] if it did not render or scan, or if it is above the
+ * page limit. A scan cannot prove that a page has no other code.
+ */
+data class CodeScan(val codes: List<LocatedCode>, val scannedPages: Set<Int>)

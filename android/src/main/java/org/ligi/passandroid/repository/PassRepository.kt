@@ -24,6 +24,7 @@ import org.ligi.passandroid.imports.DocumentImportProcessor
 import org.ligi.passandroid.imports.ImportDraft
 import org.ligi.passandroid.imports.ImportEdits
 import org.ligi.passandroid.imports.ImportSource
+import org.ligi.passandroid.imports.CodeScan
 import org.ligi.passandroid.imports.LocatedCode
 import org.ligi.passandroid.imports.NormalizedRect
 import org.ligi.passandroid.model.PassStore
@@ -164,10 +165,11 @@ interface PassRepository {
     suspend fun renderDocumentPage(id: String, pageIndex: Int, targetWidthPx: Int): Result<ByteArray>
 
     /**
-     * Every code in the document of the pass, also codes that the pass does not hold, once for each page that
-     * shows it. A pass without a document gives the codes of its strip image.
+     * Every code in the document of the pass, also codes that the pass does not hold, once for each place that
+     * shows it. A pass without a document gives the codes of its strip image, as page 0. A scan cannot prove
+     * that a page has no other code, see [CodeScan].
      */
-    suspend fun locateCodes(id: String): Result<List<LocatedCode>>
+    suspend fun locateCodes(id: String): Result<CodeScan>
 
     suspend fun create(update: PassUpdate): PassSnapshot
 
@@ -417,7 +419,7 @@ class FilePassRepository(
             }
         }
 
-    override suspend fun locateCodes(id: String): Result<List<LocatedCode>> = withContext(ioDispatcher) {
+    override suspend fun locateCodes(id: String): Result<CodeScan> = withContext(ioDispatcher) {
         try {
             Result.success(cachedCodes(id))
         } catch (error: CancellationException) {
@@ -427,40 +429,41 @@ class FilePassRepository(
         }
     }
 
-    private suspend fun cachedCodes(id: String): List<LocatedCode> {
+    // The page sizes and the page limit match the import, so the scan finds the codes of the pass again.
+    private suspend fun cachedCodes(id: String): CodeScan {
         val directory = passStore.getPathForID(id)
         val pdf = File(directory, DOCUMENT_FILE_NAME).takeIf(File::isFile)
-        val source = pdf ?: bestArtworkFile(directory, PassArtworkKind.STRIP) ?: return emptyList()
+        val source = pdf ?: bestArtworkFile(directory, PassArtworkKind.STRIP) ?: return CodeScan(emptyList(), emptySet())
+        val pageCount = if (pdf != null) DocumentImportProcessor.pdfPageCount(pdf) else 1
+        require(pageCount > 0) { "Cannot read the pass document" }
         val sourceKey = "${source.name}:${source.length()}:${source.lastModified()}"
-        val cache = codeLocationCacheFile(id)
-        CodeLocationCache.read(cache, sourceKey)?.let { return it }
-        val codes = if (pdf != null) locatePdfCodes(pdf) else locateImageCodes(source)
-        CodeLocationCache.write(cache, sourceKey, codes)
-        return codes
-    }
-
-    // The page sizes and the page limit match the import, so the scan finds the codes of the pass again.
-    private suspend fun locatePdfCodes(pdf: File): List<LocatedCode> {
-        val pageCount = minOf(DocumentImportProcessor.pdfPageCount(pdf), DocumentImportProcessor.MAX_DETECTION_PAGES)
-        return (0 until pageCount).flatMap { index ->
-            currentCoroutineContext().ensureActive()
-            val width = if (index == 0) DocumentImportProcessor.MAX_DIMENSION else DocumentImportProcessor.DETECTION_WIDTH_PX
-            val page = DocumentImportProcessor.renderPdfPage(pdf, index, width) ?: return@flatMap emptyList()
-            try {
-                val job = currentCoroutineContext()
-                DocumentImportProcessor.locateCodes(page, index) { job.ensureActive() }
-            } finally {
-                page.recycle()
+        return CodeLocationCache.load(codeLocationCacheFile(id), sourceKey, pageCount, directory::isDirectory) { index ->
+            scanPage(index) {
+                if (pdf == null) return@scanPage DocumentImportProcessor.decodeNormalizedBitmap(source)
+                val width = if (index == 0) DocumentImportProcessor.MAX_DIMENSION else DocumentImportProcessor.DETECTION_WIDTH_PX
+                DocumentImportProcessor.renderPdfPage(pdf, index, width)
             }
         }
     }
 
-    private fun locateImageCodes(file: File): List<LocatedCode> {
-        val image = DocumentImportProcessor.decodeNormalizedBitmap(file) ?: error("Cannot read the pass image")
+    /** The codes of the page that [open] gives, or null if the page fails. */
+    private suspend fun scanPage(index: Int, open: () -> Bitmap?): List<LocatedCode>? {
+        val job = currentCoroutineContext()
+        job.ensureActive()
         return try {
-            DocumentImportProcessor.locateCodes(image, 0) {}
-        } finally {
-            image.recycle()
+            open()?.let { page ->
+                try {
+                    DocumentImportProcessor.locateCodes(page, index) { job.ensureActive() }
+                } finally {
+                    page.recycle()
+                }
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            null
+        } catch (error: OutOfMemoryError) {
+            null
         }
     }
 
