@@ -14,6 +14,7 @@ import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.multi.GenericMultipleBarcodeReader
 import com.google.zxing.pdf417.PDF417Reader
 import org.ligi.passandroid.model.pass.PassBarCodeFormat
+import kotlin.coroutines.cancellation.CancellationException
 
 /** The dynamic range below which ZXing sees a block as one tone. */
 private const val MIN_CONTRAST = 24
@@ -285,6 +286,8 @@ internal object CodeScanner {
             block()
         } catch (error: ReaderException) {
             nothing
+        } catch (error: CancellationException) {
+            throw error
         } catch (error: RuntimeException) {
             failure = failure ?: error
             nothing

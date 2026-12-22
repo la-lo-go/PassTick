@@ -160,7 +160,7 @@ object DocumentImportProcessor {
 
     /** Each code of [bitmap] with its place. It takes more time than [detectCodes] and finds more codes. */
     fun locateCodes(bitmap: Bitmap, pageIndex: Int, checkCancelled: () -> Unit): List<LocatedCode> =
-        CodeScanner.scan(bitmap.toPixelImage(), pageIndex, tiles = true, checkCancelled)
+        CodeScanner.scan(bitmap.toPixelImage(), pageIndex, tiles = true, checkCancelled = checkCancelled)
 
     // One row at a time, so no ARGB copy of the whole page is in memory.
     private fun Bitmap.toPixelImage(): PixelImage {

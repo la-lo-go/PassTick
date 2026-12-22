@@ -7,6 +7,7 @@ import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.data.Offset.offset
 import org.junit.Test
 import org.ligi.passandroid.model.pass.PassBarCodeFormat
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * Failures covered: a 1D code away from the middle row, several 1D codes, a grid, an Aztec code away from the
@@ -281,6 +282,18 @@ class CodeScannerTest {
 
         assertThat(result.isFailure).isTrue()
         assertThat(checks).isEqualTo(3)
+    }
+
+    @Test
+    fun aCancelledReadIsNotAReaderError() {
+        var reads = 0
+
+        val result = runCatching {
+            CodeScanner.scan(page(), 0, false, beforeRead = { reads++; throw CancellationException() })
+        }
+
+        assertThat(result.exceptionOrNull()).isInstanceOf(CancellationException::class.java)
+        assertThat(reads).isEqualTo(1)
     }
 
     private companion object {
