@@ -447,7 +447,8 @@ class FilePassRepository(
             val width = if (index == 0) DocumentImportProcessor.MAX_DIMENSION else DocumentImportProcessor.DETECTION_WIDTH_PX
             val page = DocumentImportProcessor.renderPdfPage(pdf, index, width) ?: return@flatMap emptyList()
             try {
-                DocumentImportProcessor.locateCodes(page, index)
+                val job = currentCoroutineContext()
+                DocumentImportProcessor.locateCodes(page, index) { job.ensureActive() }
             } finally {
                 page.recycle()
             }
@@ -457,7 +458,7 @@ class FilePassRepository(
     private fun locateImageCodes(file: File): List<LocatedCode> {
         val image = DocumentImportProcessor.decodeNormalizedBitmap(file) ?: error("Cannot read the pass image")
         return try {
-            DocumentImportProcessor.locateCodes(image, 0)
+            DocumentImportProcessor.locateCodes(image, 0) {}
         } finally {
             image.recycle()
         }

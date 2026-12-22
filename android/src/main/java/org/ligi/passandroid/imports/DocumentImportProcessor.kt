@@ -152,13 +152,15 @@ object DocumentImportProcessor {
         return saturation >= 32 && luminance in 0.12..0.85
     }
 
-    fun detectCodes(bitmap: Bitmap): List<DetectedCode> =
-        locateCodes(bitmap, 0).map { DetectedCode(it.format, it.message) }
-
-    /** Each different code of [bitmap] once, with its place. */
-    fun locateCodes(bitmap: Bitmap, pageIndex: Int): List<LocatedCode> = runCatching {
-        CodeScanner.scan(bitmap.toPixelImage(), pageIndex)
+    fun detectCodes(bitmap: Bitmap): List<DetectedCode> = runCatching {
+        CodeScanner.scan(bitmap.toPixelImage(), 0, tiles = false)
+            .map { DetectedCode(it.format, it.message) }
+            .distinct()
     }.getOrElse { emptyList() }
+
+    /** Each code of [bitmap] with its place. It takes more time than [detectCodes] and finds more codes. */
+    fun locateCodes(bitmap: Bitmap, pageIndex: Int, checkCancelled: () -> Unit): List<LocatedCode> =
+        CodeScanner.scan(bitmap.toPixelImage(), pageIndex, tiles = true, checkCancelled)
 
     private fun Bitmap.toPixelImage(): PixelImage {
         val pixels = IntArray(width * height)

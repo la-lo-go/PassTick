@@ -1,0 +1,155 @@
+package org.ligi.passandroid.imports
+
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.MultiFormatWriter
+import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.data.Offset.offset
+import org.junit.Test
+
+/**
+ * Failures covered: a 1D code away from the middle row, several 1D codes, a grid, an Aztec code away from the
+ * center, Aztec beside QR, a PDF417 grid, a wrong rectangle for a turned 1D code, one result for two places,
+ * two results for one place, a tile scan in the import, a scan that does not stop.
+ */
+class CodeScannerTest {
+
+    private class Drawn(
+        val message: String,
+        val format: BarcodeFormat,
+        val x: Int,
+        val y: Int,
+        width: Int,
+        height: Int = width,
+        val turned: Boolean = false,
+    ) {
+        private val matrix = MultiFormatWriter().encode(message, format, width, height, mapOf(EncodeHintType.MARGIN to 0))
+        private val image = PixelImage(
+            IntArray(matrix.width * matrix.height) { if (matrix[it % matrix.width, it / matrix.width]) BLACK else WHITE },
+            matrix.width,
+            matrix.height,
+        ).turned(if (turned) 90 else 0)
+
+        fun draw(page: PixelImage) {
+            for (row in 0 until image.height) {
+                image.pixels.copyInto(page.pixels, (y + row) * page.width + x, row * image.width, (row + 1) * image.width)
+            }
+        }
+
+        /** The area of the bars or modules on the page. */
+        fun bounds(page: PixelImage): NormalizedRect {
+            val dark = image.pixels.indices.filter { image.pixels[it] == BLACK }
+            return NormalizedRect(
+                (x + dark.minOf { it % image.width }).toFloat() / page.width,
+                (y + dark.minOf { it / image.width }).toFloat() / page.height,
+                (x + dark.maxOf { it % image.width } + 1).toFloat() / page.width,
+                (y + dark.maxOf { it / image.width } + 1).toFloat() / page.height,
+            )
+        }
+    }
+
+    private fun page(vararg codes: Drawn, width: Int = 800, height: Int = 1100): PixelImage {
+        val page = PixelImage(IntArray(width * height) { WHITE }, width, height)
+        codes.forEach { it.draw(page) }
+        return page
+    }
+
+    private fun bar(message: String, x: Int, y: Int, width: Int = 320, turned: Boolean = false) =
+        Drawn(message, BarcodeFormat.CODE_128, x, y, width, 90, turned)
+
+    private fun assertFinds(codes: List<LocatedCode>, page: PixelImage, vararg drawn: Drawn) {
+        assertThat(codes.map { it.message }).containsExactlyInAnyOrder(*drawn.map { it.message }.toTypedArray())
+        drawn.forEach { expected ->
+            val actual = codes.single { it.message == expected.message }.bounds
+            val bounds = expected.bounds(page)
+            assertThat(actual.left).describedAs("left of %s", expected.message).isCloseTo(bounds.left, offset(0.03f))
+            assertThat(actual.top).describedAs("top of %s", expected.message).isCloseTo(bounds.top, offset(0.03f))
+            assertThat(actual.right).describedAs("right of %s", expected.message).isCloseTo(bounds.right, offset(0.03f))
+            assertThat(actual.bottom).describedAs("bottom of %s", expected.message).isCloseTo(bounds.bottom, offset(0.03f))
+        }
+    }
+
+    private fun assertScan(tiles: Boolean, vararg drawn: Drawn) {
+        val page = page(*drawn)
+        assertFinds(CodeScanner.scan(page, 0, tiles), page, *drawn)
+    }
+
+    @Test
+    fun aBarCodeInTheUpperQuarterIsFound() = assertScan(false, bar("UPPER-128", 240, 150))
+
+    @Test
+    fun barCodesAtOneQuarterAndThreeQuartersAreFound() =
+        assertScan(false, bar("FIRST-128", 240, 230), bar("SECOND-128", 240, 780))
+
+    @Test
+    fun aGridOfBarCodesIsFound() = assertScan(
+        false,
+        bar("A-128", 40, 200),
+        bar("B-128", 440, 200),
+        bar("C-128", 40, 750),
+        bar("D-128", 440, 750),
+    )
+
+    @Test
+    fun aTurnedBarCodeHasItsOwnRectangle() = assertScan(false, bar("TURNED-128", 150, 300, turned = true))
+
+    @Test
+    fun anAztecCodeAwayFromTheCenterIsFound() {
+        val corner = Drawn("aztec-corner", BarcodeFormat.AZTEC, 50, 60, 110)
+
+        assertScan(true, corner)
+        assertThat(CodeScanner.scan(page(corner), 0, false)).isEmpty()
+    }
+
+    @Test
+    fun aLargeAztecCodeAwayFromTheCenterIsFound() = assertScan(true, Drawn("aztec-large", BarcodeFormat.AZTEC, 60, 620, 380))
+
+    @Test
+    fun aQrCodeAndAnAztecCodeAreBothFound() = assertScan(
+        true,
+        Drawn("qr-beside", BarcodeFormat.QR_CODE, 80, 120, 220),
+        Drawn("aztec-beside", BarcodeFormat.AZTEC, 500, 800, 160),
+    )
+
+    @Test
+    fun aPdf417GridIsFound() {
+        val codes = listOf(40 to 100, 440 to 100, 40 to 480, 440 to 480, 40 to 860, 440 to 860)
+            .mapIndexed { index, (x, y) -> Drawn("PDF417-TICKET-$index", BarcodeFormat.PDF_417, x, y, 300, 100) }
+
+        assertScan(true, *codes.toTypedArray())
+    }
+
+    @Test
+    fun aTurnedPdf417CodeComesOnce() =
+        assertScan(true, Drawn("PDF417-TURNED", BarcodeFormat.PDF_417, 200, 300, 300, 100, turned = true))
+
+    @Test
+    fun theSameMessageAtTwoPlacesStaysTwoCodes() {
+        val page = page(
+            Drawn("twice", BarcodeFormat.QR_CODE, 80, 120, 220),
+            Drawn("twice", BarcodeFormat.QR_CODE, 480, 800, 220),
+        )
+
+        val codes = CodeScanner.scan(page, 0, true)
+
+        assertThat(codes).hasSize(2)
+        assertThat(codes.map { it.bounds.top }.sorted()).satisfies({ tops -> assertThat(tops[1] - tops[0]).isGreaterThan(0.5f) })
+    }
+
+    @Test
+    fun aCancelledScanStops() {
+        var checks = 0
+
+        val result = runCatching {
+            CodeScanner.scan(page(), 0, true) { if (++checks == 3) error("cancelled") }
+        }
+
+        assertThat(result.isFailure).isTrue()
+        assertThat(checks).isEqualTo(3)
+    }
+
+    private companion object {
+        const val BLACK = 0xFF000000.toInt()
+        const val WHITE = -1
+    }
+}
