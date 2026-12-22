@@ -47,7 +47,7 @@ private val PassUiModel.pageCount: Int get() = if (hasDocument) documentPageCoun
 /** True when the pass can hold the tickets of several persons. */
 val PassUiModel.offersParts: Boolean get() = partScopes(displayableCodes().size, pageCount).size > 1
 
-private fun PassUiModel.codeSnapshots() = displayableCodes().map { PassBarcodeSnapshot(it.format, it.message, it.alternativeText) }
+internal fun PassUiModel.codeSnapshots() = displayableCodes().map { PassBarcodeSnapshot(it.format, it.message, it.alternativeText) }
 
 /** True when the page or photo of a part with this code can be offered to the user. */
 private fun PassUiModel.offersPage(code: PassBarcodeSnapshot, scan: CodeScan?): Boolean =

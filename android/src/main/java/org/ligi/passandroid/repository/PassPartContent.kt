@@ -10,6 +10,8 @@ import org.ligi.passandroid.R
 import org.ligi.passandroid.export.PartPlan
 import org.ligi.passandroid.export.PassPart
 import org.ligi.passandroid.export.exportBaseName
+import org.ligi.passandroid.export.isFreeOf
+import org.ligi.passandroid.export.namingDescription
 import org.ligi.passandroid.imports.DocumentImportProcessor
 import org.ligi.passandroid.model.createPassMoshi
 import org.ligi.passandroid.model.pass.BarCode
@@ -53,9 +55,7 @@ internal fun partContent(source: PassSnapshot, plan: PartPlan, page: PartPage?):
     }.orEmpty()
     val first = plan.codes.firstOrNull()
     val outside = source.barcodes.filterNot { it in plan.codes }
-        .flatMap { listOfNotNull(it.message, it.alternativeText) }
-        .filter(String::isNotBlank)
-    fun isSafe(text: String) = outside.none { it in text }
+    fun isSafe(text: String) = isFreeOf(text, outside)
     val pass = source.copy(
         id = UUID.randomUUID().toString(),
         barcodeFormat = first?.format,
@@ -126,6 +126,6 @@ fun Context.partName(part: PassPart): String? = when (part) {
     is PassPart.Page -> getString(R.string.export_part_page, part.index + 1)
 }
 
-/** The file name of a part, without an extension. */
-fun Context.partFileName(description: String?, part: PassPart): String =
-    listOfNotNull(exportBaseName(description), partName(part)).joinToString(" ")
+/** The file name of a part, without an extension. Give [codes] when [description] is the one of the whole pass. */
+fun Context.partFileName(description: String?, part: PassPart, codes: List<PassBarcodeSnapshot> = emptyList()): String =
+    listOfNotNull(exportBaseName(namingDescription(description.orEmpty(), codes, part)), partName(part)).joinToString(" ")

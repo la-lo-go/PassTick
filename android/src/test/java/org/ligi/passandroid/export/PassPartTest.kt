@@ -132,6 +132,14 @@ class PassPartTest {
     }
 
     @Test
+    fun aFileNameDoesNotTellAnotherCode() {
+        assertThat(namingDescription("Concert two", codes, part(0))).isEmpty()
+        assertThat(namingDescription("Concert two", codes, part(1))).isEqualTo("Concert two")
+        assertThat(namingDescription("Concert two", codes, PassPart.Page(1))).isEmpty()
+        assertThat(namingDescription("Concert two", codes, PassPart.Whole)).isEqualTo("Concert two")
+    }
+
+    @Test
     fun fileBaseNamesAreSafeAndNeverEmpty() {
         assertThat(exportBaseName("Rock / Pop:  2027")).isEqualTo("Rock Pop 2027")
         assertThat(exportBaseName("..")).isEqualTo("pass")

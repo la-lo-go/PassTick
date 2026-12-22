@@ -99,6 +99,18 @@ fun CodeScan.pageFor(code: PassBarcodeSnapshot): Int? = codes
 
 private fun LocatedCode.isSame(code: PassBarcodeSnapshot) = format == code.format && message == code.message
 
+/** True when [text] holds no message and no alternative text of a code in [outside]. */
+fun isFreeOf(text: String, outside: List<PassBarcodeSnapshot>): Boolean = outside
+    .flatMap { listOfNotNull(it.message, it.alternativeText) }
+    .none { it.isNotBlank() && it in text }
+
+/** The description as a part of the file name of [part]. [codes] are the codes of the whole pass. */
+fun namingDescription(description: String, codes: List<PassBarcodeSnapshot>, part: PassPart): String {
+    if (part == PassPart.Whole) return description
+    val outside = codes.filterNot { part is PassPart.Code && it.format == part.format && it.message == part.message }
+    return description.takeIf { isFreeOf(it, outside) }.orEmpty()
+}
+
 /** The pass name as a part of a file name. */
 fun exportBaseName(description: String?): String = description.orEmpty()
     .replace(Regex("[^A-Za-z0-9 _-]"), "")

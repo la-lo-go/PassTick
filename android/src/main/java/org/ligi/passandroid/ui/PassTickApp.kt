@@ -73,6 +73,7 @@ import org.ligi.passandroid.ui.compose.AppSnackbarHost
 import org.ligi.passandroid.ui.compose.ImportReviewScreen
 import org.ligi.passandroid.ui.compose.ImportSourceSheet
 import org.ligi.passandroid.ui.compose.PartSheet
+import org.ligi.passandroid.ui.compose.codeSnapshots
 import org.ligi.passandroid.ui.compose.offersParts
 import org.ligi.passandroid.ui.compose.rememberHomeListPosition
 import org.ligi.passandroid.ui.compose.toAppAction
@@ -367,7 +368,7 @@ fun PassTickApp(
         val shown = viewModel.partPass(pass.id, part)
         PassImageExporter.writeToGallery(
             activity.contentResolver,
-            exportedFileName(activity.partFileName(pass.description, part), PassExportFormat.PNG),
+            exportedFileName(activity.partFileName(shown.description, part), PassExportFormat.PNG),
             shown,
             request,
             exportLabels(activity, shown),
@@ -379,7 +380,7 @@ fun PassTickApp(
             savePng(pass, part, request)
         } else {
             val shown = viewModel.partPass(pass.id, part)
-            val name = exportedFileName(activity.partFileName(pass.description, part), PassExportFormat.PDF)
+            val name = exportedFileName(activity.partFileName(shown.description, part), PassExportFormat.PDF)
             activity.contentResolver.createDownload(name, PassImageExporter.mimeType(PassExportFormat.PDF)) { uri ->
                 PassImageExporter.write(activity.contentResolver, uri, shown, request, exportLabels(activity, shown))
             }
@@ -396,7 +397,8 @@ fun PassTickApp(
             runExport(returnToPass, R.string.app_image_saved_to_gallery) { savePng(pass, part, request) }
         } else {
             pendingPdfExport = pass.id to request
-            exportPdfLauncher.launch(exportedFileName(activity.partFileName(pass.description, part), PassExportFormat.PDF))
+            val name = activity.partFileName(pass.description, part, pass.codeSnapshots())
+            exportPdfLauncher.launch(exportedFileName(name, PassExportFormat.PDF))
         }
     }
     fun savePassFiles(pass: PassUiModel, parts: List<PassPart>) {
@@ -404,12 +406,12 @@ fun PassTickApp(
         if (part != null) {
             exportPassId = pass.id
             exportPart = part
-            exportPassLauncher.launch(exportFileName(activity.partFileName(pass.description, part)))
+            exportPassLauncher.launch(exportFileName(activity.partFileName(pass.description, part, pass.codeSnapshots())))
             return
         }
         runExport(returnToPass = false, R.string.app_files_saved_to_downloads, R.string.app_export_failed) {
             parts.forEach { item ->
-                val name = exportFileName(activity.partFileName(pass.description, item))
+                val name = exportFileName(activity.partFileName(pass.description, item, pass.codeSnapshots()))
                 activity.contentResolver.createDownload(name, ESPASS_MIME_TYPE) { uri ->
                     viewModel.exportPart(pass.id, uri, item)
                 }
