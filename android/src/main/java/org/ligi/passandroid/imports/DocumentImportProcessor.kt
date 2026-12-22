@@ -14,15 +14,6 @@ import androidx.core.graphics.createBitmap
 import androidx.core.graphics.get
 import androidx.core.graphics.scale
 import androidx.exifinterface.media.ExifInterface
-import com.google.zxing.BinaryBitmap
-import com.google.zxing.DecodeHintType
-import com.google.zxing.MultiFormatReader
-import com.google.zxing.ReaderException
-import com.google.zxing.Result
-import com.google.zxing.RGBLuminanceSource
-import com.google.zxing.common.HybridBinarizer
-import com.google.zxing.multi.GenericMultipleBarcodeReader
-import org.ligi.passandroid.model.pass.PassBarCodeFormat
 import org.threeten.bp.ZonedDateTime
 import org.threeten.bp.format.DateTimeFormatter
 import java.io.ByteArrayOutputStream
@@ -41,11 +32,6 @@ object DocumentImportProcessor {
     private val CAMERA_NAME = Regex("(?i)^(img|dsc|pxl|photo)[-_ ]?\\d+$")
     private val DIGITS_ONLY_NAME = Regex("^\\d+$")
     private val UUID_NAME = Regex("(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-    private val ROTATIONS = intArrayOf(0, 90, 180, 270)
-    private val DECODE_HINTS: Map<DecodeHintType, Any> = mapOf(
-        DecodeHintType.TRY_HARDER to true,
-        DecodeHintType.POSSIBLE_FORMATS to PassBarCodeFormat.entries.map { it.zxingBarCodeFormat() },
-    )
 
     fun displayName(context: Context, uri: Uri): String? = runCatching {
         context.contentResolver
@@ -171,56 +157,13 @@ object DocumentImportProcessor {
 
     /** Each different code of [bitmap] once, with its place. */
     fun locateCodes(bitmap: Bitmap, pageIndex: Int): List<LocatedCode> = runCatching {
-        val found = LinkedHashMap<Pair<PassBarCodeFormat, String>, LocatedCode>()
-        for (degrees in ROTATIONS) {
-            decodeAtRotation(bitmap, degrees, pageIndex, found)
-        }
-        found.values.toList()
+        CodeScanner.scan(bitmap.toPixelImage(), pageIndex)
     }.getOrElse { emptyList() }
 
-    private fun decodeAtRotation(
-        bitmap: Bitmap,
-        degrees: Int,
-        pageIndex: Int,
-        found: MutableMap<Pair<PassBarCodeFormat, String>, LocatedCode>,
-    ) {
-        val candidate = if (degrees == 0) bitmap else rotate(bitmap, degrees)
-        try {
-            val width = candidate.width
-            val height = candidate.height
-            val pixels = IntArray(width * height)
-            candidate.getPixels(pixels, 0, width, 0, 0, width, height)
-            for (variant in listOf(pixels, invertPixels(pixels))) {
-                decodePixels(width, height, variant).forEach { result ->
-                    val format = passFormat(result) ?: return@forEach
-                    found.getOrPut(format to result.text) {
-                        val rect = codeRect(format, result, variant, width, height)
-                        val upright = CodeGeometry.unrotate(rect, degrees, bitmap.width, bitmap.height)
-                        val bounds = CodeGeometry.normalize(upright, bitmap.width, bitmap.height)
-                        LocatedCode(format, result.text, pageIndex, bounds)
-                    }
-                }
-            }
-        } finally {
-            if (candidate !== bitmap) candidate.recycle()
-        }
-    }
-
-    private fun codeRect(format: PassBarCodeFormat, result: Result, pixels: IntArray, width: Int, height: Int): PixelRect {
-        // PDF417 leaves the points of an unreadable guard empty.
-        val points = result.resultPoints.filterNotNull().map { it.x to it.y }
-        return when {
-            points.isEmpty() -> PixelRect(0f, 0f, width.toFloat(), height.toFloat())
-            format.isQuadratic() || format == PassBarCodeFormat.PDF_417 -> CodeGeometry.cornerRect(format, points)
-            else -> CodeGeometry.barRect(
-                pixels,
-                width,
-                height,
-                points.minOf { it.first },
-                points.maxOf { it.first },
-                points.first().second,
-            )
-        }
+    private fun Bitmap.toPixelImage(): PixelImage {
+        val pixels = IntArray(width * height)
+        getPixels(pixels, 0, width, 0, 0, width, height)
+        return PixelImage(pixels, width, height)
     }
 
     fun encodePng(bitmap: Bitmap): ByteArray = ByteArrayOutputStream().use { output ->
@@ -301,37 +244,6 @@ object DocumentImportProcessor {
         bitmap.eraseColor(Color.WHITE)
         page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
         return bitmap
-    }
-
-    /** A page can hold several barcodes; the multi reader finds all of them. */
-    private fun decodePixels(width: Int, height: Int, pixels: IntArray): List<Result> {
-        val reader = MultiFormatReader().apply { setHints(DECODE_HINTS) }
-        return try {
-            val source = RGBLuminanceSource(width, height, pixels)
-            val binary = BinaryBitmap(HybridBinarizer(source))
-            val multiple = GenericMultipleBarcodeReader(reader)
-                .decodeMultiple(binary)
-                .filter { passFormat(it) != null }
-            if (multiple.isNotEmpty()) multiple else listOf(reader.decode(binary))
-        } catch (error: ReaderException) {
-            emptyList()
-        } catch (error: RuntimeException) {
-            emptyList()
-        } finally {
-            reader.reset()
-        }
-    }
-
-    private fun passFormat(result: Result): PassBarCodeFormat? =
-        PassBarCodeFormat.entries.firstOrNull { it.name == result.barcodeFormat.name }
-
-    private fun invertPixels(pixels: IntArray): IntArray = IntArray(pixels.size) { index ->
-        val pixel = pixels[index]
-        val alpha = pixel and 0xFF000000.toInt()
-        val red = 0xFF - ((pixel shr 16) and 0xFF)
-        val green = 0xFF - ((pixel shr 8) and 0xFF)
-        val blue = 0xFF - (pixel and 0xFF)
-        alpha or (red shl 16) or (green shl 8) or blue
     }
 
     private fun isGeneratedName(stem: String): Boolean =
