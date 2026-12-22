@@ -23,6 +23,7 @@ import org.ligi.passandroid.export.PassPart
 import org.ligi.passandroid.export.planPart
 import org.ligi.passandroid.imports.CodeLocationCache
 import org.ligi.passandroid.functions.fromURI
+import org.ligi.passandroid.functions.resultOf
 import org.ligi.passandroid.functions.APP
 import org.ligi.passandroid.imports.DocumentImportProcessor
 import org.ligi.passandroid.imports.ImportDraft
@@ -484,7 +485,7 @@ class FilePassRepository(
     private fun stagingDirectory(draftId: String) = File(File(context.cacheDir, IMPORT_CACHE_DIR), draftId)
 
     override suspend fun passPart(id: String, part: PassPart): Result<PassSnapshot> = withContext(ioDispatcher) {
-        runCatching { if (part == PassPart.Whole) storedSnapshot(id) else buildPart(id, part).pass }
+        resultOf { if (part == PassPart.Whole) storedSnapshot(id) else buildPart(id, part).pass }
     }
 
     private fun storedSnapshot(id: String): PassSnapshot {
@@ -809,7 +810,7 @@ class FilePassRepository(
     private fun trashedSnapshots() = snapshot().filter(PassSnapshot::isTrashed)
 
     override suspend fun export(id: String, destination: Uri, part: PassPart): Result<Unit> = withContext(ioDispatcher) {
-        runCatching {
+        resultOf {
             val target = File.createTempFile("pass-export-", ".espass", context.cacheDir)
             try {
                 writePassFile(id, part, target)
@@ -922,7 +923,7 @@ class FilePassRepository(
     }.getOrDefault(emptyMap())
 
     override suspend fun prepareShare(id: String, part: PassPart): Result<Uri> = withContext(ioDispatcher) {
-        runCatching {
+        resultOf {
             val original = File(passStore.getPathForID(id), ORIGINAL_SOURCE_FILE_NAME)
             val target = when {
                 part != PassPart.Whole -> {

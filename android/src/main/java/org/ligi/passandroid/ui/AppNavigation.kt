@@ -43,6 +43,7 @@ import org.ligi.passandroid.ui.compose.CodeSettingsScreen
 import org.ligi.passandroid.ui.compose.EditPassScreen
 import org.ligi.passandroid.ui.compose.ExportImageScreen
 import org.ligi.passandroid.export.PassExportRequest
+import org.ligi.passandroid.functions.resultOf
 import org.ligi.passandroid.repository.ticketCodeOnTop
 import org.ligi.passandroid.ui.compose.HomeAction
 import org.ligi.passandroid.ui.compose.HomeCardLayoutSettingsScreen
@@ -370,7 +371,7 @@ internal fun AppNavDisplay(dependencies: AppNavigationDependencies) {
                     codeOnTop = ticketCodeOnTop(state.settings.passDetailSectionOrder, state.settings.hiddenPassDetailSections),
                     isBusy = state.isBusy || dependencies.imageExporting,
                     codeScan = dependencies.viewModel::codeScan,
-                    partPass = { id, part -> runCatching { dependencies.viewModel.partPass(id, part) }.getOrNull() },
+                    partPass = { id, part -> resultOf { dependencies.viewModel.partPass(id, part) }.getOrNull() },
                     onAction = { action ->
                         when (action) {
                             PassImageExportAction.Back -> dependencies.onBack()

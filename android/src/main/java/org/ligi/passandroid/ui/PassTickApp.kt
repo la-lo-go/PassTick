@@ -91,6 +91,7 @@ import org.ligi.passandroid.platform.PassAuthenticator
 import org.ligi.passandroid.export.PassExportRequest
 import org.ligi.passandroid.export.PassPart
 import org.ligi.passandroid.export.exportBaseName
+import org.ligi.passandroid.functions.resultOf
 import org.ligi.passandroid.platform.createDownload
 import org.ligi.passandroid.repository.partFileName
 import org.ligi.passandroid.platform.PassImageExporter
@@ -337,7 +338,7 @@ fun PassTickApp(
         coroutineScope.launch {
             imageExporting = true
             try {
-                runCatching { withContext(Dispatchers.IO) { write() } }
+                resultOf { withContext(Dispatchers.IO) { write() } }
                     .onSuccess {
                         if (returnToPass) popBackStack()
                         snackbarHostState.showSnackbar(activity.getString(savedMessage))
