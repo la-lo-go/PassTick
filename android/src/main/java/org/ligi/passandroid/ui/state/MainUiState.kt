@@ -15,6 +15,7 @@ import org.ligi.passandroid.repository.PassDetailSection
 import org.ligi.passandroid.repository.HomeCardSection
 import org.ligi.passandroid.repository.ThemeMode
 import org.ligi.passandroid.repository.PassSnapshot
+import org.ligi.passandroid.repository.PassTimeSpanSnapshot
 import org.ligi.passandroid.repository.PassArtworkKind
 import org.ligi.passandroid.repository.DEFAULT_PASS_CATEGORY_ID
 import org.ligi.passandroid.repository.PassCategory
@@ -24,6 +25,16 @@ import org.ligi.passandroid.platform.PlatformLocation
 import org.threeten.bp.ZonedDateTime
 import org.ligi.passandroid.domain.timeline.PassTimeline
 import org.ligi.passandroid.navigation.passDeepLink
+
+/** Begin and end of the calendar event for a pass time span. A missing side gets the default length. */
+internal fun PassTimeSpanSnapshot.calendarMillis(): Pair<Long, Long>? {
+    val begin = from ?: to?.minusHours(DEFAULT_EVENT_LENGTH_IN_HOURS) ?: return null
+    val end = to ?: begin.plusHours(DEFAULT_EVENT_LENGTH_IN_HOURS)
+    return begin.toEpochSecond() * 1000 to end.toEpochSecond() * 1000
+}
+
+/** The calendar events that the user can move to the new pass time. */
+data class PendingCalendarUpdate(val eventIds: List<Long>, val beginTimeMillis: Long, val endTimeMillis: Long)
 
 data class PassFieldUiModel(
     val key: String?,
@@ -106,13 +117,11 @@ data class PassUiModel(
             barcodeAlternativeText = pass.barcodeAlternativeText,
             fields = pass.fields.map { PassFieldUiModel(it.key, it.label, it.value, it.hidden, it.hint) },
             locations = pass.locations.map { PassLocationUiModel(it.name, it.latitude, it.longitude) },
-            calendarEvent = pass.calendarTimeSpan?.let { span ->
-                val from = span.from ?: span.to?.minusHours(DEFAULT_EVENT_LENGTH_IN_HOURS)
-                val to = span.to ?: span.from?.plusHours(DEFAULT_EVENT_LENGTH_IN_HOURS)
-                if (from == null || to == null) null else CalendarEvent(
+            calendarEvent = pass.calendarTimeSpan?.calendarMillis()?.let { (begin, end) ->
+                CalendarEvent(
                     title = pass.description,
-                    beginTimeMillis = from.toEpochSecond() * 1000,
-                    endTimeMillis = to.toEpochSecond() * 1000,
+                    beginTimeMillis = begin,
+                    endTimeMillis = end,
                     location = pass.locations.firstOrNull()?.name,
                     description = "Open pass: ${passDeepLink(pass.id)}",
                 )
@@ -242,6 +251,9 @@ data class MainUiState(
     /** The passes of the last import, until the user interface shows them: one opens, several scroll into view. */
     val importFocus: ImportFocus? = null,
     val codePassPickerRows: List<CodePassPickerRow> = emptyList(),
+    val pendingCalendarUpdate: PendingCalendarUpdate? = null,
+    /** Changes after a calendar write, so that screens read the calendar again. */
+    val calendarRevision: Int = 0,
 )
 
 /** The passes of one finished import, in import order. */
@@ -258,6 +270,8 @@ sealed interface AppAction {
     data class ShareImage(val id: String, val request: PassExportRequest) : AppAction
     data class PrintImage(val id: String, val request: PassExportRequest) : AppAction
     data class AddToCalendar(val id: String) : AppAction
+    data object UpdateCalendarEvent : AppAction
+    data object KeepCalendarEvent : AppAction
     data class OpenLocation(val id: String, val locationIndex: Int) : AppAction
     data class OpenUrl(val url: String) : AppAction
     data class DeletePass(val id: String) : AppAction

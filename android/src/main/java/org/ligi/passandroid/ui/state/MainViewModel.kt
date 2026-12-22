@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -61,10 +62,11 @@ class MainViewModel(
     private val shortcutsPublisher: ShortcutsPublisher? = null,
     private val widgetRefresher: WidgetRefresher? = null,
     private val strings: StringResolver = StringResolver { _, _ -> "" },
+    private val calendarDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
     private var reminderActionOverrides: Map<String, Set<org.ligi.passandroid.reminder.NotificationAction>>? = null
     suspend fun isCalendarEventPresent(pass: PassUiModel): Boolean = withContext(Dispatchers.IO) {
-        pass.calendarEvent?.let(platformActions::isCalendarEventPresent) == true
+        pass.calendarEvent?.let { platformActions.isCalendarEventPresent(pass.id, it.beginTimeMillis) } == true
     }
 
     private val busy = MutableStateFlow(false)
@@ -77,6 +79,8 @@ class MainViewModel(
     private var recentlyImportedClearJob: Job? = null
     private val importFocus = MutableStateFlow<ImportFocus?>(null)
     private var pendingImportDraft: ImportDraft? = null
+    private val pendingCalendarUpdate = MutableStateFlow<PendingCalendarUpdate?>(null)
+    private val calendarRevision = MutableStateFlow(0)
     private val systemAccentColor = platformActions.systemAccentColor()
     private val categoryMoves = Channel<AppAction.MovePass>(Channel.UNLIMITED)
     private val passes = passRepository.observePasses()
@@ -131,6 +135,10 @@ class MainViewModel(
         currentState.copy(recentlyImportedIds = importedIds)
     }.combine(importFocus) { currentState, focus ->
         currentState.copy(importFocus = focus)
+    }.combine(pendingCalendarUpdate) { currentState, pending ->
+        currentState.copy(pendingCalendarUpdate = pending)
+    }.combine(calendarRevision) { currentState, revision ->
+        currentState.copy(calendarRevision = revision)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MainUiState())
 
     init {
@@ -485,6 +493,14 @@ class MainViewModel(
             withPass(action.id) { pass ->
                 pass.calendarEventWithCardTitle()?.let(platformActions::addToCalendar) ?: error("Pass has no date")
             }
+            true
+        }
+        is AppAction.UpdateCalendarEvent -> {
+            updateCalendarEvent()
+            true
+        }
+        is AppAction.KeepCalendarEvent -> {
+            pendingCalendarUpdate.value = null
             true
         }
         is AppAction.OpenLocation -> {
@@ -929,8 +945,38 @@ class MainViewModel(
     }
 
     private suspend fun save(action: AppAction.SavePass) {
-        passRepository.update(action.id, action.draft.toPassUpdate())
+        val before = passes.value.firstOrNull { it.id == action.id }?.calendarTimeSpan?.calendarMillis()
+        val update = action.draft.toPassUpdate()
+        passRepository.update(action.id, update)
         passRepository.setNotes(action.id, action.draft.notes)
+        val after = update.calendarTimeSpan?.calendarMillis() ?: return
+        if (after != before) offerCalendarUpdate(action.id, after)
+    }
+
+    private suspend fun offerCalendarUpdate(passId: String, times: Pair<Long, Long>) {
+        // The pass is already saved, so a calendar failure must not report a failed save.
+        val events = runCatching { withContext(calendarDispatcher) { platformActions.findCalendarEvents(passId) } }
+            .getOrDefault(emptyList())
+            .filter { it.beginTimeMillis to it.endTimeMillis != times }
+        if (events.isNotEmpty()) {
+            pendingCalendarUpdate.value = PendingCalendarUpdate(events.map { it.id }, times.first, times.second)
+        }
+    }
+
+    private fun updateCalendarEvent() {
+        val pending = pendingCalendarUpdate.value ?: return
+        pendingCalendarUpdate.value = null
+        viewModelScope.launch {
+            val updated = runCatching {
+                withContext(calendarDispatcher) {
+                    platformActions.updateCalendarEvents(pending.eventIds, pending.beginTimeMillis, pending.endTimeMillis)
+                }
+            }.getOrDefault(false)
+            if (updated) calendarRevision.value++
+            message.value = strings.resolve(
+                if (updated) R.string.message_calendar_event_updated else R.string.message_calendar_event_update_failed,
+            )
+        }
     }
 
     private fun handlePassMetadataAction(action: AppAction): Boolean = when (action) {

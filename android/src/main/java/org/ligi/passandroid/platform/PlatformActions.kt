@@ -1,5 +1,6 @@
 package org.ligi.passandroid.platform
 
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
@@ -12,6 +13,7 @@ import androidx.core.content.FileProvider
 import org.ligi.passandroid.R
 import org.ligi.passandroid.functions.createIntent
 import org.ligi.passandroid.functions.CalendarEvent
+import org.ligi.passandroid.navigation.passDeepLink
 import org.ligi.passandroid.export.PassExportRequest
 import org.ligi.passandroid.ui.state.PassUiModel
 import org.ligi.passandroid.printing.doPrint
@@ -27,10 +29,17 @@ data class PlatformLocation(
     val longitude: Double?,
 )
 
+data class CalendarEventRef(val id: Long, val beginTimeMillis: Long, val endTimeMillis: Long)
+
 interface PlatformActions {
     fun addToCalendar(event: CalendarEvent)
     fun addToCalendarAutomatically(event: CalendarEvent): Boolean
-    fun isCalendarEventPresent(event: CalendarEvent): Boolean = false
+    /** True when an event that links to the pass starts at this time. */
+    fun isCalendarEventPresent(passId: String, beginTimeMillis: Long): Boolean = false
+    /** Editable single events that link to the pass, at any time. Empty without READ_CALENDAR. */
+    fun findCalendarEvents(passId: String): List<CalendarEventRef>
+    /** Moves the events. False when one of them did not change. */
+    fun updateCalendarEvents(eventIds: List<Long>, beginTimeMillis: Long, endTimeMillis: Long): Boolean
     fun share(uri: Uri, mimeType: String)
     fun printDocument(jobName: String, pdf: File)
     fun openLocation(location: PlatformLocation)
@@ -65,15 +74,56 @@ class AndroidPlatformActions(
         return context.contentResolver.insert(CalendarContract.Events.CONTENT_URI, values) != null
     }
 
-    override fun isCalendarEventPresent(event: CalendarEvent): Boolean {
-        if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) return false
+    override fun isCalendarEventPresent(passId: String, beginTimeMillis: Long): Boolean =
+        eventsByPassLink(passId, "${CalendarContract.Events.DTSTART} = ?", beginTimeMillis.toString()).isNotEmpty()
+
+    override fun findCalendarEvents(passId: String): List<CalendarEventRef> = eventsByPassLink(
+        passId,
+        "${CalendarContract.Events.RRULE} IS NULL AND " +
+            "${CalendarContract.Events.RDATE} IS NULL AND " +
+            "${CalendarContract.Events.ORIGINAL_ID} IS NULL AND " +
+            "${CalendarContract.Events.CALENDAR_ACCESS_LEVEL} >= ?",
+        CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR.toString(),
+    )
+
+    /** Events whose description contains the link of the pass. Empty without READ_CALENDAR. */
+    private fun eventsByPassLink(passId: String, filter: String, filterArg: String): List<CalendarEventRef> {
+        if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) return emptyList()
+        val link = passDeepLink(passId).toString()
+        // LIKE also matches a longer pass id, so the pattern rejects more id characters after the link.
+        val exactLink = Regex(Regex.escape(link) + "(?![\\w%~-]|\\.\\w)")
+        val escaped = link.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         return context.contentResolver.query(
             CalendarContract.Events.CONTENT_URI,
-            arrayOf(CalendarContract.Events._ID),
-            "${CalendarContract.Events.DESCRIPTION} = ? AND ${CalendarContract.Events.DTSTART} = ?",
-            arrayOf(event.description, event.beginTimeMillis.toString()),
+            arrayOf(
+                CalendarContract.Events._ID,
+                CalendarContract.Events.DTSTART,
+                CalendarContract.Events.DTEND,
+                CalendarContract.Events.DESCRIPTION,
+            ),
+            "${CalendarContract.Events.DESCRIPTION} LIKE ? ESCAPE '\\' AND " +
+                "${CalendarContract.Events.DELETED} = 0 AND " + filter,
+            arrayOf("%$escaped%", filterArg),
             null,
-        )?.use { it.moveToFirst() } == true
+        )?.use { cursor ->
+            generateSequence { if (cursor.moveToNext()) cursor else null }
+                .filter { exactLink.containsMatchIn(it.getString(3)) }
+                .map { CalendarEventRef(it.getLong(0), it.getLong(1), it.getLong(2)) }
+                .toList()
+        }.orEmpty()
+    }
+
+    override fun updateCalendarEvents(eventIds: List<Long>, beginTimeMillis: Long, endTimeMillis: Long): Boolean {
+        val values = ContentValues().apply {
+            put(CalendarContract.Events.DTSTART, beginTimeMillis)
+            put(CalendarContract.Events.DTEND, endTimeMillis)
+            put(CalendarContract.Events.EVENT_TIMEZONE, TimeZone.getDefault().id)
+            put(CalendarContract.Events.ALL_DAY, 0)
+        }
+        return eventIds.map { id ->
+            val event = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id)
+            context.contentResolver.update(event, values, null, null) == 1
+        }.all { it }
     }
 
     private fun findWritableCalendarId(): Long? = context.contentResolver.query(

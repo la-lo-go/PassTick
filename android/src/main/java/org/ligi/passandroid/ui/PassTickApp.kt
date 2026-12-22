@@ -79,6 +79,7 @@ import org.ligi.passandroid.ui.state.ImportReviewAction
 import org.ligi.passandroid.ui.state.MainViewModel
 import org.ligi.passandroid.ui.state.PROTECTED_PASSES_CATEGORY_ID
 import org.ligi.passandroid.ui.state.PassDetailAction
+import org.ligi.passandroid.ui.state.PendingCalendarUpdate
 import org.ligi.passandroid.ui.state.PassUiModel
 import org.ligi.passandroid.ui.state.hasDisplayableCode
 import org.ligi.passandroid.ui.theme.PassTheme
@@ -93,6 +94,9 @@ import org.ligi.passandroid.reminder.reminderNotificationsAvailable
 import androidx.compose.runtime.Composable
 import org.ligi.passandroid.MainActivity
 import org.ligi.passandroid.R
+import org.threeten.bp.Instant
+import org.threeten.bp.ZoneId
+import org.threeten.bp.format.DateTimeFormatter
 import org.ligi.passandroid.repository.StartupAppearance
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -386,6 +390,21 @@ fun PassTickApp(
         if (!granted) coroutineScope.launch {
             snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(activity.getString(R.string.app_calendar_permission_required))
+        }
+    }
+
+    // The dialog closes on a refusal, so the message is visible.
+    val calendarWritePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            viewModel.onAction(AppAction.UpdateCalendarEvent)
+        } else {
+            viewModel.onAction(AppAction.KeepCalendarEvent)
+            coroutineScope.launch {
+                snackbarHostState.currentSnackbarData?.dismiss()
+                snackbarHostState.showSnackbar(activity.getString(R.string.app_calendar_update_permission_required))
+            }
         }
     }
 
@@ -696,6 +715,21 @@ fun PassTickApp(
                 },
             )
         }
+        state.pendingCalendarUpdate?.let { pending ->
+            CalendarUpdateDialog(
+                update = pending,
+                onUpdate = {
+                    if (ContextCompat.checkSelfPermission(activity, Manifest.permission.WRITE_CALENDAR) ==
+                        PackageManager.PERMISSION_GRANTED
+                    ) {
+                        viewModel.onAction(AppAction.UpdateCalendarEvent)
+                    } else {
+                        calendarWritePermissionLauncher.launch(Manifest.permission.WRITE_CALENDAR)
+                    }
+                },
+                onKeep = { viewModel.onAction(AppAction.KeepCalendarEvent) },
+            )
+        }
         Surface {
             Box(Modifier.fillMaxSize()) {
             if (appLocked) {
@@ -787,6 +821,20 @@ fun PassTickApp(
             }
         }
     }
+}
+
+@Composable
+private fun CalendarUpdateDialog(update: PendingCalendarUpdate, onUpdate: () -> Unit, onKeep: () -> Unit) {
+    // The same 24-hour pattern as the date fields of the editor.
+    val format = DateTimeFormatter.ofPattern("EEE, d MMM yyyy · HH:mm")
+    fun text(millis: Long) = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).format(format)
+    AlertDialog(
+        onDismissRequest = onKeep,
+        title = { Text(stringResource(R.string.app_update_calendar_event_title)) },
+        text = { Text(stringResource(R.string.app_update_calendar_event_message, text(update.beginTimeMillis), text(update.endTimeMillis))) },
+        confirmButton = { TextButton(onClick = onUpdate) { Text(stringResource(R.string.app_update)) } },
+        dismissButton = { TextButton(onClick = onKeep) { Text(stringResource(R.string.app_keep_as_is)) } },
+    )
 }
 
 private fun exportedFileName(description: String?, format: PassExportFormat): String {

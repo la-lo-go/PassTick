@@ -176,7 +176,7 @@ internal fun AppNavDisplay(dependencies: AppNavigationDependencies) {
                             }
                         } else {
                             var calendarEventPresent by remember(selected.passId) { mutableStateOf(false) }
-                            LaunchedEffect(pass?.calendarEvent) {
+                            LaunchedEffect(pass?.calendarEvent, state.calendarRevision) {
                                 calendarEventPresent = pass?.let { dependencies.viewModel.isCalendarEventPresent(it) } == true
                             }
                             val lifecycleOwner = LocalLifecycleOwner.current

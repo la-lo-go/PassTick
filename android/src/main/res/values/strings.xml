@@ -324,6 +324,13 @@
     <string name="app_image_saved_to_gallery">Image saved to gallery</string>
     <string name="app_image_export_failed">Image export failed: %1$s</string>
     <string name="app_calendar_permission_required">Calendar permission is required for automatic events</string>
+    <string name="app_calendar_update_permission_required">Calendar permission is required to update the event</string>
+    <string name="app_update_calendar_event_title">Update calendar event?</string>
+    <string name="app_update_calendar_event_message">New date and time: %1$s – %2$s</string>
+    <string name="app_update">Update</string>
+    <string name="app_keep_as_is">Keep as is</string>
+    <string name="message_calendar_event_updated">Calendar event updated</string>
+    <string name="message_calendar_event_update_failed">Could not update the calendar event</string>
     <string name="app_calendar_auto_add_message">Dated passes will be added directly to your primary writable calendar after import. You can turn this off at any time.</string>
     <string name="app_pass_deleted">Pass deleted</string>
     <string name="app_pass_moved_to_trash">Pass moved to Trash</string>
