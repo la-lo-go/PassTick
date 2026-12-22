@@ -49,13 +49,13 @@ val PassUiModel.offersParts: Boolean get() = partScopes(displayableCodes().size,
 
 internal fun PassUiModel.codeSnapshots() = displayableCodes().map { PassBarcodeSnapshot(it.format, it.message, it.alternativeText) }
 
-/** True when the page or photo of a part with this code can be offered to the user. */
-private fun PassUiModel.offersPage(code: PassBarcodeSnapshot, scan: CodeScan?): Boolean =
-    isDocumentPass && scan?.pageFor(code) != null
+/** The page or photo that a part with this code can offer to the user. */
+private fun PassUiModel.offeredPage(code: PassBarcodeSnapshot, scan: CodeScan?): Int? =
+    scan?.takeIf { isDocumentPass }?.pageFor(code)
 
 /** The parts of the choice. Without a [scan] no code part takes a page. */
 fun PassUiModel.parts(selection: PartSelection, scan: CodeScan?): List<PassPart> =
-    selection.parts(codeSnapshots(), pageCount) { offersPage(it, scan) }
+    selection.parts(codeSnapshots(), pageCount) { offeredPage(it, scan) }
 
 /** The code scan of an imported document. It is loading until [isLoaded]. */
 internal data class LoadedScan(val scan: CodeScan?, val isLoaded: Boolean)
@@ -96,7 +96,7 @@ internal fun PartPicker(pass: PassUiModel, scan: CodeScan?, selection: PartSelec
             PartScope.SEPARATE -> codes.takeUnless { selection.splitsByPage(codes.size, pass.pageCount) }.orEmpty()
             else -> emptyList()
         }
-        if (offered.any { pass.offersPage(it, scan) }) {
+        if (offered.any { pass.offeredPage(it, scan) != null }) {
             IncludePageSwitch(pass.hasDocument, selection.includePage) { onSelect(selection.copy(includePage = it)) }
         }
     }

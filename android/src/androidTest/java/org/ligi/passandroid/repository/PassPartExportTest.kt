@@ -19,6 +19,7 @@ import org.junit.Test
 import org.ligi.passandroid.TestApp
 import org.ligi.passandroid.export.PassExportRequest
 import org.ligi.passandroid.export.PassPart
+import org.ligi.passandroid.export.pageFor
 import org.ligi.passandroid.imports.DocumentImportProcessor
 import org.ligi.passandroid.imports.ImportSource
 import org.ligi.passandroid.injections.FixedPassListPassStore
@@ -69,7 +70,9 @@ class PassPartExportTest {
 
     private fun Stored.code(index: Int, includePage: Boolean = true): PassPart.Code {
         val code = (listOfNotNull(pass.barCode) + pass.barCodes)[index]
-        return PassPart.Code(index, code.format!!, code.message.orEmpty(), includePage)
+        val snapshot = PassBarcodeSnapshot(code.format, code.message, code.alternativeText)
+        val page = runBlocking { repository.locateCodes(pass.id) }.getOrNull()?.pageFor(snapshot)
+        return PassPart.Code(index, code.format!!, code.message.orEmpty(), page.takeIf { includePage })
     }
 
     private fun drawCodes(canvas: Canvas, messages: List<String>) = messages.forEachIndexed { index, message ->

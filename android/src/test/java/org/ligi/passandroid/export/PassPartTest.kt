@@ -21,8 +21,8 @@ class PassPartTest {
 
     private fun scan(vararg located: LocatedCode, scanned: Set<Int> = setOf(0, 1, 2)) = CodeScan(located.toList(), scanned)
 
-    private fun part(index: Int, includePage: Boolean = true) =
-        PassPart.Code(index, QR_CODE, codes[index].message!!, includePage)
+    private fun part(index: Int, page: Int? = index) =
+        PassPart.Code(index, QR_CODE, codes[index].message!!, page)
 
     private fun pageOfSecondCode(scan: CodeScan?) = planPart(part(1), codes, isDocument = true, scan).page
 
@@ -57,12 +57,23 @@ class PassPartTest {
     }
 
     @Test
+    fun aPageGoesOutOnlyWhenTheOfferedAndTheFoundPageAgree() {
+        assertThat(planPart(part(1, page = 2), codes, isDocument = true, scan(at("two", 1))).page).isNull()
+        assertThat(planPart(part(1, page = null), codes, isDocument = true, scan(at("two", 1))).page).isNull()
+    }
+
+    @Test
+    fun theSameCodeTwiceOnOnePageLeavesThePageOut() {
+        assertThat(pageOfSecondCode(scan(at("two", 1), at("two", 1)))).isNull()
+    }
+
+    @Test
     fun theUserCanLeaveThePageOut() {
-        val plan = planPart(part(1, includePage = false), codes, isDocument = true, scan(at("two", 1)))
+        val plan = planPart(part(1, page = null), codes, isDocument = true, scan(at("two", 1)))
 
         assertThat(plan.page).isNull()
-        assertThat(PartSelection(PartScope.SEPARATE, includePage = false).parts(codes.take(2), 0) { true })
-            .containsExactly(part(0, includePage = false), part(1, includePage = false))
+        assertThat(PartSelection(PartScope.SEPARATE, includePage = false).parts(codes.take(2), 0, codes::indexOf))
+            .containsExactly(part(0, page = null), part(1, page = null))
     }
 
     @Test
@@ -90,30 +101,30 @@ class PassPartTest {
 
     @Test
     fun aSelectionGivesItsParts() {
-        assertThat(PartSelection().parts(codes, 3) { true }).containsExactly(PassPart.Whole)
-        assertThat(PartSelection(PartScope.CODE, code = 2).parts(codes, 3) { true }).containsExactly(part(2))
-        assertThat(PartSelection(PartScope.PAGE, page = 1).parts(codes, 3) { true }).containsExactly(PassPart.Page(1))
-        assertThat(PartSelection(PartScope.SEPARATE).parts(codes.take(2), 3) { true }).containsExactly(part(0), part(1))
-        assertThat(PartSelection(PartScope.SEPARATE, separateByPage = true).parts(codes.take(2), 2) { true })
+        assertThat(PartSelection().parts(codes, 3) { codes.indexOf(it) }).containsExactly(PassPart.Whole)
+        assertThat(PartSelection(PartScope.CODE, code = 2).parts(codes, 3) { codes.indexOf(it) }).containsExactly(part(2))
+        assertThat(PartSelection(PartScope.PAGE, page = 1).parts(codes, 3) { codes.indexOf(it) }).containsExactly(PassPart.Page(1))
+        assertThat(PartSelection(PartScope.SEPARATE).parts(codes.take(2), 3) { codes.indexOf(it) }).containsExactly(part(0), part(1))
+        assertThat(PartSelection(PartScope.SEPARATE, separateByPage = true).parts(codes.take(2), 2) { codes.indexOf(it) })
             .containsExactly(PassPart.Page(0), PassPart.Page(1))
-        assertThat(PartSelection(PartScope.SEPARATE).parts(codes.take(1), 2) { true }).containsExactly(PassPart.Page(0), PassPart.Page(1))
+        assertThat(PartSelection(PartScope.SEPARATE).parts(codes.take(1), 2) { codes.indexOf(it) }).containsExactly(PassPart.Page(0), PassPart.Page(1))
     }
 
     @Test
     fun aSelectionThatThePassDoesNotOfferGivesTheWholePass() {
-        assertThat(PartSelection(PartScope.CODE, code = 2).parts(codes.take(1), 1) { true }).containsExactly(PassPart.Whole)
-        assertThat(PartSelection(PartScope.PAGE).parts(codes, 0) { true }).containsExactly(PassPart.Whole)
-        assertThat(PartSelection(PartScope.CODE, code = 5).parts(codes.take(2), 0) { true }).containsExactly(part(1))
+        assertThat(PartSelection(PartScope.CODE, code = 2).parts(codes.take(1), 1) { codes.indexOf(it) }).containsExactly(PassPart.Whole)
+        assertThat(PartSelection(PartScope.PAGE).parts(codes, 0) { codes.indexOf(it) }).containsExactly(PassPart.Whole)
+        assertThat(PartSelection(PartScope.CODE, code = 5).parts(codes.take(2), 0) { codes.indexOf(it) }).containsExactly(part(1))
     }
 
     @Test
     fun aCodePartTakesNoPageWithoutAnOfferedSwitch() {
-        val onlySecond: (PassBarcodeSnapshot) -> Boolean = { it == codes[1] }
+        val onlySecond: (PassBarcodeSnapshot) -> Int? = { if (it == codes[1]) 1 else null }
 
         assertThat(PartSelection(PartScope.SEPARATE).parts(codes, 0, onlySecond))
-            .containsExactly(part(0, includePage = false), part(1), part(2, includePage = false))
-        assertThat(PartSelection(PartScope.CODE, code = 1).parts(codes, 0) { false })
-            .containsExactly(part(1, includePage = false))
+            .containsExactly(part(0, page = null), part(1), part(2, page = null))
+        assertThat(PartSelection(PartScope.CODE, code = 1).parts(codes, 0) { null })
+            .containsExactly(part(1, page = null))
     }
 
     @Test

@@ -12,9 +12,10 @@ sealed interface PassPart {
 
     /**
      * [index] is the position of the code in the codes that the pass shows. [format] and [message] are the code that
-     * the user selected, so a changed pass cannot give another code. [includePage] is the choice of the user.
+     * the user selected, so a changed pass cannot give another code. [page] is the page that the user was offered and
+     * did not switch off.
      */
-    data class Code(val index: Int, val format: PassBarCodeFormat, val message: String, val includePage: Boolean = true) : PassPart
+    data class Code(val index: Int, val format: PassBarCodeFormat, val message: String, val page: Int? = null) : PassPart
 
     data class Page(val index: Int) : PassPart
 }
@@ -34,10 +35,10 @@ data class PartSelection(
     /** True when separate files follow the pages and not the codes. */
     fun splitsByPage(codeCount: Int, pageCount: Int): Boolean = pageCount > 1 && (separateByPage || codeCount <= 1)
 
-    /** [offersPage] is true for a code whose page switch the user can see. No other code part takes a page. */
-    fun parts(codes: List<PassBarcodeSnapshot>, pageCount: Int, offersPage: (PassBarcodeSnapshot) -> Boolean): List<PassPart> {
+    /** [offeredPage] is the page whose switch the user can see for a code. No other page goes into a code part. */
+    fun parts(codes: List<PassBarcodeSnapshot>, pageCount: Int, offeredPage: (PassBarcodeSnapshot) -> Int?): List<PassPart> {
         fun codePart(index: Int) = codes[index].let {
-            PassPart.Code(index, checkNotNull(it.format), it.message.orEmpty(), includePage && offersPage(it))
+            PassPart.Code(index, checkNotNull(it.format), it.message.orEmpty(), offeredPage(it).takeIf { includePage })
         }
         return when (scope.takeIf { it in partScopes(codes.size, pageCount) }) {
             PartScope.CODE -> listOf(codePart(code.coerceIn(codes.indices)))
@@ -79,7 +80,9 @@ internal fun planPart(part: PassPart, codes: List<PassBarcodeSnapshot>, isDocume
         is PassPart.Code -> {
             val code = codes.getOrNull(part.index)
             check(code != null && code.format == part.format && code.message == part.message) { "The codes of the pass changed" }
-            PartPlan(listOf(code), scan?.takeIf { isDocument && part.includePage }?.pageFor(code))
+            // This scan must agree with the scan of the page switch.
+            val found = scan?.takeIf { isDocument }?.pageFor(code)
+            PartPlan(listOf(code), part.page?.takeIf { it == found })
         }
         is PassPart.Page -> {
             val located = scan?.codes.orEmpty().filter { it.pageIndex == part.index }
