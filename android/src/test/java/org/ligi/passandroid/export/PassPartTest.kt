@@ -142,6 +142,19 @@ class PassPartTest {
         assertThatThrownBy { planPart(part(2), codes.take(2), followsPhotoRule = true, null) }.hasMessageContaining("changed")
     }
 
+    private fun other(message: String, alternativeText: String? = null) =
+        listOf(PassBarcodeSnapshot(QR_CODE, message, alternativeText))
+
+    @Test
+    fun spacesDashesAndLetterCaseDoNotHideACode() {
+        assertThat(isFreeOf("Ticket 1234 5678 9012", other("123456789012"))).isFalse()
+        assertThat(isFreeOf("1234-5678-9012", other("123456789012"))).isFalse()
+        assertThat(isFreeOf("ref abc123", other("ABC123"))).isFalse()
+        assertThat(isFreeOf("ref ABC123", other(" abc123\r\n"))).isFalse()
+        assertThat(isFreeOf("a ### b", other("###"))).isFalse()
+        assertThat(isFreeOf("a b", other("###"))).isTrue()
+    }
+
     @Test
     fun aFileNameDoesNotTellAnotherCode() {
         assertThat(namingDescription("Concert two", codes, part(0))).isEmpty()

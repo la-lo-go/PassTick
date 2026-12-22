@@ -102,10 +102,19 @@ fun CodeScan.pageFor(code: PassBarcodeSnapshot): Int? = codes
 
 private fun LocatedCode.isSame(code: PassBarcodeSnapshot) = format == code.format && message == code.message
 
-/** True when [text] holds no message and no alternative text of a code in [outside]. */
-fun isFreeOf(text: String, outside: List<PassBarcodeSnapshot>): Boolean = outside
-    .flatMap { listOfNotNull(it.message, it.alternativeText) }
-    .none { it.isNotBlank() && it in text }
+/**
+ * True when [text] holds no message and no alternative text of a code in [outside]. Spaces, punctuation and letter
+ * case do not matter.
+ */
+fun isFreeOf(text: String, outside: List<PassBarcodeSnapshot>): Boolean = outside.texts().none { other ->
+    val wanted = other.normalized()
+    if (wanted.isEmpty()) other in text else wanted in text.normalized()
+}
+
+private fun List<PassBarcodeSnapshot>.texts() =
+    flatMap { listOfNotNull(it.message, it.alternativeText) }.filter(String::isNotBlank)
+
+private fun String.normalized() = filter(Char::isLetterOrDigit).lowercase()
 
 /** The description as a part of the file name of [part]. [codes] are the codes of the whole pass. */
 fun namingDescription(description: String, codes: List<PassBarcodeSnapshot>, part: PassPart): String {
