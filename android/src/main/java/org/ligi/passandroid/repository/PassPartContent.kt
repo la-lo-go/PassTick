@@ -13,6 +13,7 @@ import org.ligi.passandroid.export.exportBaseName
 import org.ligi.passandroid.imports.DocumentImportProcessor
 import org.ligi.passandroid.model.createPassMoshi
 import org.ligi.passandroid.model.pass.BarCode
+import org.ligi.passandroid.model.pass.PassField
 import org.ligi.passandroid.model.pass.PassImpl
 import java.io.File
 import java.util.UUID
@@ -51,6 +52,10 @@ internal fun partContent(source: PassSnapshot, plan: PartPlan, page: PartPage?):
         )
     }.orEmpty()
     val first = plan.codes.firstOrNull()
+    val outside = source.barcodes.filterNot { it in plan.codes }
+        .flatMap { listOfNotNull(it.message, it.alternativeText) }
+        .filter(String::isNotBlank)
+    fun isSafe(text: String) = outside.none { it in text }
     val pass = source.copy(
         id = UUID.randomUUID().toString(),
         barcodeFormat = first?.format,
@@ -61,6 +66,10 @@ internal fun partContent(source: PassSnapshot, plan: PartPlan, page: PartPage?):
         importSource = source.importSource.takeIf { !isDocument || page != null },
         hasDocument = page?.sizePt != null,
         documentPageCount = if (page != null) 1 else 0,
+        // Free text can tell the codes of the other tickets.
+        notes = "",
+        description = source.description.takeIf(::isSafe).orEmpty(),
+        fields = source.fields.filter { isSafe(it.label) && isSafe(it.value) },
     )
     return PartContent(pass, page)
 }
@@ -76,6 +85,8 @@ internal fun writePartDirectory(directory: File, pass: PassImpl, content: PartCo
     val codes = part.barcodes.map { code ->
         BarCode(checkNotNull(code.format), code.message.orEmpty()).apply { alternativeText = code.alternativeText }
     }
+    pass.description = part.description
+    pass.fields = part.fields.map { PassField(it.key, it.label, it.value, it.hidden, it.hint) }.toMutableList()
     pass.barCode = codes.firstOrNull()
     pass.barCodes = codes.drop(1).toMutableList()
     pass.importSource = part.importSource
