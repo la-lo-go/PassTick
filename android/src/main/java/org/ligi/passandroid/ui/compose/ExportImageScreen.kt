@@ -67,6 +67,7 @@ import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -142,7 +143,14 @@ fun ExportImageScreen(
         excludedFieldIds.toSet(),
         pass?.parts(selection, loaded.scan) ?: listOf(PassPart.Whole),
     )
-    val ready = canExport(request.parts, loaded.isLoaded)
+    // The preview shows the first part. It is null while another part loads.
+    val part = request.parts.first()
+    val loadedPart by produceState<Pair<PassPart, PassUiModel>?>(null, pass, part) {
+        value = null
+        if (pass != null && part != PassPart.Whole) value = partPass(pass.id, part)?.let { part to it }
+    }
+    val shown = if (part == PassPart.Whole) pass else loadedPart?.takeIf { it.first == part }?.second
+    val ready = canExport(request.parts, loaded.isLoaded) && shown != null
     Scaffold(
         topBar = {
             TopAppBar(
@@ -167,13 +175,9 @@ fun ExportImageScreen(
                 // The options scroll inside at most half the screen, so the preview always keeps its space.
                 val optionsMaxHeight = maxHeight * OPTIONS_HEIGHT_FRACTION
                 Column(Modifier.fillMaxSize()) {
-                    // The preview shows the first part.
-                    val part = request.parts.first()
-                    val shown by produceState(pass.takeIf { part == PassPart.Whole }, pass, part) {
-                        value = if (part == PassPart.Whole) pass else partPass(pass.id, part)
-                    }
-                    Box(Modifier.fillMaxWidth().weight(1f).padding(12.dp)) {
-                        shown?.let { ExportPreview(it, request, Modifier.fillMaxSize()) }
+                    Box(Modifier.fillMaxWidth().weight(1f).padding(12.dp), contentAlignment = Alignment.Center) {
+                        // The key drops the image of the former part at once.
+                        if (shown == null) LoadingIndicator() else key(part) { ExportPreview(shown, request, Modifier.fillMaxSize()) }
                         if (request.parts.size > 1) FileCount(request.parts.size, Modifier.align(Alignment.BottomCenter))
                     }
                     ExportOptions(
