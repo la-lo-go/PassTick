@@ -435,6 +435,7 @@
     <string name="export_part_code">Code %1$d</string>
     <string name="export_part_page">Page %1$d</string>
     <string name="app_pdf_saved">PDF saved</string>
+    <string name="app_files_saved_to_downloads">Files saved to Downloads/PassTick</string>
     <string name="home_no_matches_for_query">Try fewer or different words for "%1$s".</string>
     <string name="reminder_pass_reminder">Pass reminder</string>
     <string name="reminder_pass_expired">Pass expired</string>

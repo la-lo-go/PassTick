@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
@@ -15,8 +16,8 @@ import org.ligi.passandroid.functions.getHumanCategoryString
 import org.ligi.passandroid.platform.export.ExportImages
 import org.ligi.passandroid.platform.export.ExportPage
 import org.ligi.passandroid.platform.export.PassExportRenderer
+import org.ligi.passandroid.platform.export.add
 import org.ligi.passandroid.platform.export.toBitmap
-import org.ligi.passandroid.platform.export.writePdf
 import org.ligi.passandroid.repository.PassExportFormat
 import org.ligi.passandroid.ui.state.PassUiModel
 import org.threeten.bp.LocalDate
@@ -38,7 +39,20 @@ object PassImageExporter {
     fun write(output: OutputStream, pass: PassUiModel, request: PassExportRequest, labels: PassExportLabels) {
         when (request.options.format) {
             PassExportFormat.PNG -> writePng(output, pass, request, labels)
-            PassExportFormat.PDF -> withPages(pass, request, labels, paginate = true) { it.writePdf(output) }
+            PassExportFormat.PDF -> writePdf(output, listOf(pass), request, labels)
+        }
+    }
+
+    /** One PDF with the pages of each pass, in order. */
+    fun writePdf(output: OutputStream, passes: List<PassUiModel>, request: PassExportRequest, labels: PassExportLabels) {
+        val pdf = PdfDocument()
+        try {
+            ExportImages(ARTWORK_MAX_EDGE).use { images ->
+                passes.forEach { pdf.add(renderer(it, request, labels, images).pages(paginate = true)) }
+                pdf.writeTo(output)
+            }
+        } finally {
+            pdf.close()
         }
     }
 
@@ -55,23 +69,11 @@ object PassImageExporter {
         request: PassExportRequest,
         labels: PassExportLabels,
     ): Uri {
-        val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
-            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-            put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/PassTick")
-            put(MediaStore.Images.Media.IS_PENDING, 1)
-        }
-        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-            ?: error("Could not create a gallery entry")
-        try {
+        val collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        return resolver.createEntry(collection, Environment.DIRECTORY_PICTURES, displayName, "image/png") { uri ->
             val output = resolver.openOutputStream(uri, "w") ?: error("Could not open the gallery destination")
             output.use { writePng(it, pass, request, labels) }
-            resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
-        } catch (error: Throwable) {
-            resolver.delete(uri, null, null)
-            throw error
         }
-        return uri
     }
 
     /** The first page as a bitmap. A sheet bitmap fits all its content on one page. */
@@ -101,6 +103,17 @@ object PassImageExporter {
         paginate: Boolean,
         use: (List<ExportPage>) -> T,
     ): T {
+        return ExportImages(ARTWORK_MAX_EDGE).use { images ->
+            use(renderer(pass, request, labels, images).pages(paginate))
+        }
+    }
+
+    private fun renderer(
+        pass: PassUiModel,
+        request: PassExportRequest,
+        labels: PassExportLabels,
+        images: ExportImages,
+    ): PassExportRenderer {
         val locale = Locale.getDefault()
         val document = buildPassExportDocument(
             pass,
@@ -110,11 +123,37 @@ object PassImageExporter {
             request.codeOnTop,
             request.excludedFieldIds,
         )
-        return ExportImages(ARTWORK_MAX_EDGE).use { images ->
-            use(PassExportRenderer(document, request.template, request.options, images, locale).pages(paginate))
-        }
+        return PassExportRenderer(document, request.template, request.options, images, locale)
     }
 }
+
+/** Creates a media entry in the PassTick folder of [directory]. A failed [write] removes the pending entry. */
+internal inline fun ContentResolver.createEntry(
+    collection: Uri,
+    directory: String,
+    displayName: String,
+    mimeType: String,
+    write: (Uri) -> Unit,
+): Uri {
+    val values = ContentValues().apply {
+        put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+        put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+        put(MediaStore.MediaColumns.RELATIVE_PATH, "$directory/PassTick")
+        put(MediaStore.MediaColumns.IS_PENDING, 1)
+    }
+    val uri = insert(collection, values) ?: error("Could not create a media entry")
+    try {
+        write(uri)
+        update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+    } catch (error: Throwable) {
+        delete(uri, null, null)
+        throw error
+    }
+    return uri
+}
+
+internal inline fun ContentResolver.createDownload(displayName: String, mimeType: String, write: (Uri) -> Unit): Uri =
+    createEntry(MediaStore.Downloads.EXTERNAL_CONTENT_URI, Environment.DIRECTORY_DOWNLOADS, displayName, mimeType, write)
 
 /** The export labels in the current language. */
 fun exportLabels(context: Context, pass: PassUiModel, today: LocalDate = LocalDate.now()): PassExportLabels = PassExportLabels(

@@ -15,6 +15,7 @@ import net.lingala.zip4j.ZipFile
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.Test
 import org.ligi.passandroid.TestApp
+import org.ligi.passandroid.export.PassExportRequest
 import org.ligi.passandroid.export.PassPart
 import org.ligi.passandroid.imports.DocumentImportProcessor
 import org.ligi.passandroid.imports.ImportSource
@@ -24,6 +25,9 @@ import org.ligi.passandroid.model.createPassMoshi
 import org.ligi.passandroid.model.pass.BarCode
 import org.ligi.passandroid.model.pass.PassBarCodeFormat
 import org.ligi.passandroid.model.pass.PassImpl
+import org.ligi.passandroid.platform.PassImageExporter
+import org.ligi.passandroid.platform.exportLabels
+import org.ligi.passandroid.ui.state.PassUiModel
 import java.io.File
 
 /** A part of a pass goes to another person, so these tests read every file of the part. */
@@ -268,6 +272,27 @@ class PassPartExportTest {
 
         assertThat(files.map { it.first }).containsExactly("Concert Code 1.espass", "Concert Code 2.espass", "Concert Code 3.espass")
         assertThat(files.map { it.second }).containsExactly(listOf("ticket-one"), listOf("ticket-two"), listOf("ticket-three"))
+    }
+
+    @Test
+    fun separateImagesAndPdfFilesHaveDifferentCodes() {
+        val stored = stored("part-images", TICKETS)
+        stored.writeDocument(TICKETS.map(::listOf))
+        val passes = TICKETS.indices.map {
+            PassUiModel.from(runBlocking { stored.repository.passPart(stored.pass.id, PassPart.Code(it)).getOrThrow() })
+        }
+        val labels = exportLabels(context, passes.first())
+        val request = PassExportRequest(PassExportTemplate.TICKET, PassExportTemplate.TICKET.defaultOptions.copy(opaqueBackground = true))
+
+        passes.zip(TICKETS) { pass, ticket ->
+            val png = PassImageExporter.renderBitmap(pass, request, labels)
+            assertThat(DocumentImportProcessor.locateCodes(png, 0) {}.map { it.message }.distinct()).containsExactly(ticket)
+        }
+        val pdf = File(context.cacheDir, "parts.pdf")
+        pdf.outputStream().use { PassImageExporter.writePdf(it, passes, request, labels) }
+        val pages = List(DocumentImportProcessor.pdfPageCount(pdf)) { DocumentImportProcessor.renderPdfPage(pdf, it, 1600)!! }
+        assertThat(pages.map { page -> DocumentImportProcessor.locateCodes(page, 0) {}.map { it.message }.distinct() })
+            .containsExactlyElementsOf(TICKETS.map(::listOf))
     }
 
     private companion object {

@@ -86,6 +86,10 @@ import org.ligi.passandroid.ui.theme.PassTheme
 import org.ligi.passandroid.repository.StartupAppearanceStore
 import org.ligi.passandroid.platform.PassAuthenticator
 import org.ligi.passandroid.export.PassExportRequest
+import org.ligi.passandroid.export.PassPart
+import org.ligi.passandroid.export.exportBaseName
+import org.ligi.passandroid.platform.createDownload
+import org.ligi.passandroid.repository.partFileName
 import org.ligi.passandroid.platform.PassImageExporter
 import org.ligi.passandroid.platform.exportLabels
 import org.ligi.passandroid.repository.PassExportFormat
@@ -317,7 +321,7 @@ fun PassTickApp(
         uri?.let { viewModel.onAction(AppAction.ImportArchive(it)) }
     }
     var imageExporting by remember { mutableStateOf(false) }
-    fun runExport(returnToPass: Boolean, savedMessage: Int, write: () -> Unit) {
+    fun runExport(returnToPass: Boolean, savedMessage: Int, write: suspend () -> Unit) {
         coroutineScope.launch {
             imageExporting = true
             try {
@@ -339,29 +343,47 @@ fun PassTickApp(
     ) { uri ->
         val (passId, request) = pendingPdfExport ?: return@rememberLauncherForActivityResult
         pendingPdfExport = null
-        val pass = state.passes.firstOrNull { it.id == passId }
-        if (uri != null && pass != null) {
+        if (uri != null) {
             runExport(returnToPass = true, R.string.app_pdf_saved) {
+                val pass = viewModel.partPass(passId, request.parts.single())
                 PassImageExporter.write(activity.contentResolver, uri, pass, request, exportLabels(activity, pass))
+            }
+        }
+    }
+    suspend fun savePng(pass: PassUiModel, part: PassPart, request: PassExportRequest) {
+        val shown = viewModel.partPass(pass.id, part)
+        PassImageExporter.writeToGallery(
+            activity.contentResolver,
+            exportedFileName(activity.partFileName(pass.description, part), PassExportFormat.PNG),
+            shown,
+            request,
+            exportLabels(activity, shown),
+        )
+    }
+    // Several files cannot ask for a place each, so their PDF files go to the downloads.
+    suspend fun saveSeparate(pass: PassUiModel, request: PassExportRequest) = request.parts.forEach { part ->
+        if (request.options.format == PassExportFormat.PNG) {
+            savePng(pass, part, request)
+        } else {
+            val shown = viewModel.partPass(pass.id, part)
+            val name = exportedFileName(activity.partFileName(pass.description, part), PassExportFormat.PDF)
+            activity.contentResolver.createDownload(name, PassImageExporter.mimeType(PassExportFormat.PDF)) { uri ->
+                PassImageExporter.write(activity.contentResolver, uri, shown, request, exportLabels(activity, shown))
             }
         }
     }
     // A PNG goes to the gallery. A PDF is a document, so the user picks its place.
     fun saveExport(pass: PassUiModel, request: PassExportRequest, returnToPass: Boolean) {
-        when (request.options.format) {
-            PassExportFormat.PNG -> runExport(returnToPass, R.string.app_image_saved_to_gallery) {
-                PassImageExporter.writeToGallery(
-                    activity.contentResolver,
-                    exportedFileName(pass.description, PassExportFormat.PNG),
-                    pass,
-                    request,
-                    exportLabels(activity, pass),
-                )
-            }
-            PassExportFormat.PDF -> {
-                pendingPdfExport = pass.id to request
-                exportPdfLauncher.launch(exportedFileName(pass.description, PassExportFormat.PDF))
-            }
+        val part = request.parts.singleOrNull()
+        if (part == null) {
+            val png = request.options.format == PassExportFormat.PNG
+            val message = if (png) R.string.app_image_saved_to_gallery else R.string.app_files_saved_to_downloads
+            runExport(returnToPass, message) { saveSeparate(pass, request) }
+        } else if (request.options.format == PassExportFormat.PNG) {
+            runExport(returnToPass, R.string.app_image_saved_to_gallery) { savePng(pass, part, request) }
+        } else {
+            pendingPdfExport = pass.id to request
+            exportPdfLauncher.launch(exportedFileName(activity.partFileName(pass.description, part), PassExportFormat.PDF))
         }
     }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -839,23 +861,10 @@ private fun CalendarUpdateDialog(update: PendingCalendarUpdate, onUpdate: () -> 
     )
 }
 
-private fun exportedFileName(description: String?, format: PassExportFormat): String {
-    val base = description.orEmpty()
-        .replace(Regex("[^A-Za-z0-9 _-]"), "")
-        .replace(Regex("\\s+"), " ")
-        .trim()
-        .ifBlank { "pass" }
-    return "$base ${org.threeten.bp.LocalDate.now()}.${PassImageExporter.extension(format)}"
-}
+private fun exportedFileName(description: String?, format: PassExportFormat): String =
+    "${exportBaseName(description)} ${org.threeten.bp.LocalDate.now()}.${PassImageExporter.extension(format)}"
 
 private fun backupArchiveFileName(): String =
     "passtick-backup-${org.threeten.bp.LocalDate.now()}$backupFileExtension"
 
-private fun exportFileName(description: String?): String {
-    val base = description.orEmpty()
-        .replace(Regex("[^A-Za-z0-9 _-]"), "")
-        .replace(Regex("\\s+"), " ")
-        .trim()
-        .ifBlank { "pass" }
-    return "$base.espass"
-}
+private fun exportFileName(description: String?): String = "${exportBaseName(description)}.espass"

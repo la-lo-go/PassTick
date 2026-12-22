@@ -1,5 +1,6 @@
 package org.ligi.passandroid.platform
 
+import android.content.ClipData
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
@@ -15,6 +16,9 @@ import org.ligi.passandroid.functions.createIntent
 import org.ligi.passandroid.functions.CalendarEvent
 import org.ligi.passandroid.navigation.passDeepLink
 import org.ligi.passandroid.export.PassExportRequest
+import org.ligi.passandroid.export.PassPart
+import org.ligi.passandroid.repository.PassExportFormat
+import org.ligi.passandroid.repository.partFileName
 import org.ligi.passandroid.ui.state.PassUiModel
 import org.ligi.passandroid.printing.doPrint
 import androidx.core.net.toUri
@@ -40,13 +44,15 @@ interface PlatformActions {
     fun findCalendarEvents(passId: String): List<CalendarEventRef>
     /** Moves the events. False when one of them did not change. */
     fun updateCalendarEvents(eventIds: List<Long>, beginTimeMillis: Long, endTimeMillis: Long): Boolean
-    fun share(uri: Uri, mimeType: String)
+    /** Several URIs give one share with read access to each of them. */
+    fun share(uris: List<Uri>, mimeType: String)
     fun printDocument(jobName: String, pdf: File)
     fun openLocation(location: PlatformLocation)
     fun openUrl(url: String)
-    /** Writes the export into the share cache and returns the file. */
-    fun exportFile(pass: PassUiModel, request: PassExportRequest): File
-    fun shareExport(pass: PassUiModel, request: PassExportRequest)
+    /** Writes the export into the share cache and returns the file. Several passes need the PDF format. */
+    fun exportFile(passes: List<PassUiModel>, request: PassExportRequest): File
+    /** Shares one file for each part. */
+    fun shareExport(parts: Map<PassPart, PassUiModel>, request: PassExportRequest)
 
     // Wallpaper-derived accent color, or null when the platform has no dynamic colors.
     fun systemAccentColor(): Long? = null
@@ -138,8 +144,8 @@ class AndroidPlatformActions(
         if (cursor.moveToFirst()) cursor.getLong(0) else null
     }
 
-    override fun share(uri: Uri, mimeType: String) {
-        val shareIntent = createShareIntent(uri, mimeType)
+    override fun share(uris: List<Uri>, mimeType: String) {
+        val shareIntent = createShareIntent(uris, mimeType)
         context.startActivity(Intent.createChooser(shareIntent, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
@@ -154,16 +160,31 @@ class AndroidPlatformActions(
         context.startActivity(createUrlIntent(url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
-    override fun exportFile(pass: PassUiModel, request: PassExportRequest): File {
-        val directory = File(context.cacheDir, "share").apply { mkdirs() }
-        val file = File(directory, "${pass.id}.${PassImageExporter.extension(request.options.format)}")
-        FileOutputStream(file).use { output -> PassImageExporter.write(output, pass, request, exportLabels(context, pass)) }
+    override fun exportFile(passes: List<PassUiModel>, request: PassExportRequest): File =
+        cacheExport(passes, request, passes.first().id)
+
+    private fun cacheExport(passes: List<PassUiModel>, request: PassExportRequest, name: String): File {
+        val format = request.options.format
+        val file = File(context.cacheDir, "share/$name.${PassImageExporter.extension(format)}")
+        file.parentFile?.mkdirs()
+        val labels = exportLabels(context, passes.first())
+        FileOutputStream(file).use { output ->
+            if (format == PassExportFormat.PDF) {
+                PassImageExporter.writePdf(output, passes, request, labels)
+            } else {
+                PassImageExporter.write(output, passes.single(), request, labels)
+            }
+        }
         return file
     }
 
-    override fun shareExport(pass: PassUiModel, request: PassExportRequest) {
-        val file = exportFile(pass, request)
-        share(FileProvider.getUriForFile(context, context.getString(R.string.authority_fileprovider), file), PassImageExporter.mimeType(request.options.format))
+    override fun shareExport(parts: Map<PassPart, PassUiModel>, request: PassExportRequest) {
+        val uris = parts.map { (part, pass) ->
+            // A part has its own pass id, so its folder is never the one of another part.
+            val name = if (part == PassPart.Whole) pass.id else "${pass.id}/${context.partFileName(pass.description, part)}"
+            FileProvider.getUriForFile(context, context.getString(R.string.authority_fileprovider), cacheExport(listOf(pass), request, name))
+        }
+        share(uris, PassImageExporter.mimeType(request.options.format))
     }
 
     override fun systemAccentColor(): Long? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -191,6 +212,18 @@ internal fun geoUri(address: String?, latitude: Double?, longitude: Double?): St
         "geo:$latitude,$longitude?q=$query"
     } else {
         "geo:0,0?q=$query"
+    }
+}
+
+@VisibleForTesting
+fun createShareIntent(uris: List<Uri>, mimeType: String): Intent {
+    if (uris.size == 1) return createShareIntent(uris.single(), mimeType)
+    return Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+        type = mimeType
+        putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+        // The read access covers the URIs of the clip data.
+        clipData = ClipData.newRawUri(null, uris.first()).apply { uris.drop(1).forEach { addItem(ClipData.Item(it)) } }
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
 }
 

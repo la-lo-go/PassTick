@@ -21,6 +21,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.withContext
 import org.ligi.passandroid.platform.PlatformActions
+import org.ligi.passandroid.export.PassPart
 import org.ligi.passandroid.repository.PassExportFormat
 import org.ligi.passandroid.R
 import org.ligi.passandroid.imports.DocumentImportProcessor
@@ -273,24 +274,24 @@ class MainViewModel(
         is AppAction.SharePass -> {
             launchOperation(strings.resolve(R.string.message_pass_ready_to_share)) {
                 val uri = passRepository.prepareShare(action.id).getOrThrow()
-                platformActions.share(uri, shareMimeType(uri))
+                platformActions.share(listOf(uri), shareMimeType(uri))
             }
             true
         }
         is AppAction.ShareImage -> {
             launchOperation(strings.resolve(R.string.message_image_ready_to_share)) {
-                val pass = uiState.value.passes.firstOrNull { it.id == action.id } ?: error("Pass not found")
-                withContext(Dispatchers.IO) { platformActions.shareExport(pass, action.request) }
+                val parts = action.request.parts.associateWith { partPass(action.id, it) }
+                withContext(Dispatchers.IO) { platformActions.shareExport(parts, action.request) }
             }
             true
         }
         is AppAction.PrintImage -> {
             launchOperation(null) {
-                val pass = uiState.value.passes.firstOrNull { it.id == action.id } ?: error("Pass not found")
+                val passes = action.request.parts.map { partPass(action.id, it) }
                 // Print always uses the vector PDF, whatever the selected file format.
                 val pdfRequest = action.request.copy(options = action.request.options.copy(format = PassExportFormat.PDF))
-                val pdf = withContext(Dispatchers.IO) { platformActions.exportFile(pass, pdfRequest) }
-                platformActions.printDocument(pass.description.ifBlank { "Pass" }, pdf)
+                val pdf = withContext(Dispatchers.IO) { platformActions.exportFile(passes, pdfRequest) }
+                platformActions.printDocument(passes.first().description.ifBlank { "Pass" }, pdf)
             }
             true
         }
@@ -347,6 +348,13 @@ class MainViewModel(
 
     val documentPages = PassDocumentPages { passId, pageIndex, targetWidthPx ->
         passRepository.renderDocumentPage(passId, pageIndex, targetWidthPx).getOrNull()
+    }
+
+    /** The pass that an export of [part] shows. */
+    suspend fun partPass(id: String, part: PassPart): PassUiModel = if (part == PassPart.Whole) {
+        uiState.value.passes.firstOrNull { it.id == id } ?: error("Pass not found")
+    } else {
+        PassUiModel.from(passRepository.passPart(id, part).getOrThrow())
     }
 
     // A failed scan only means that there are no highlights.

@@ -1181,14 +1181,14 @@ private class FakePlatformActions(private vararg val events: CalendarEventRef) :
     }
     override fun addToCalendar(event: CalendarEvent) = Unit
     override fun addToCalendarAutomatically(event: CalendarEvent) = true
-    override fun share(uri: Uri, mimeType: String) {
-        shares += uri to mimeType
+    override fun share(uris: List<Uri>, mimeType: String) {
+        uris.forEach { shares += it to mimeType }
     }
     override fun printDocument(jobName: String, pdf: java.io.File) = Unit
     override fun openLocation(location: PlatformLocation) = Unit
     override fun openUrl(url: String) = Unit
-    override fun exportFile(pass: PassUiModel, request: PassExportRequest) = java.io.File("unused")
-    override fun shareExport(pass: PassUiModel, request: PassExportRequest) = Unit
+    override fun exportFile(passes: List<PassUiModel>, request: PassExportRequest) = java.io.File("unused")
+    override fun shareExport(parts: Map<PassPart, PassUiModel>, request: PassExportRequest) = Unit
 }
 
 private class FakeSettingsRepository(initial: AppSettings = AppSettings()) : SettingsRepository {

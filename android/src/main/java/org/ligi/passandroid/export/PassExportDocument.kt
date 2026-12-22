@@ -228,6 +228,8 @@ data class PassExportRequest(
     /** True when the pass view shows the code before the details, so the ticket is upside down. */
     val codeOnTop: Boolean = false,
     val excludedFieldIds: Set<String> = emptySet(),
+    /** One export for each part. Each gives one file, except for print. */
+    val parts: List<PassPart> = listOf(PassPart.Whole),
 ) {
     /**
      * The content the template can show. The code template always shows the code; its details toggle is the caption,
