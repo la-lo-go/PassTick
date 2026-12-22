@@ -105,10 +105,10 @@ class CodeGeometryTest {
     }
 
     private class Canvas(private val width: Int, height: Int) {
-        val pixels = IntArray(width * height) { 0xFFFFFFFF.toInt() }
+        val pixels = ByteArray(width * height) { -1 }
 
         fun paint(x: Int, y: Int) {
-            pixels[y * width + x] = 0xFF000000.toInt()
+            pixels[y * width + x] = 0
         }
     }
 }

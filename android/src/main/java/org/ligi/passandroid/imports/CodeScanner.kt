@@ -3,7 +3,8 @@ package org.ligi.passandroid.imports
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
 import com.google.zxing.MultiFormatReader
-import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.LuminanceSource
+import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.aztec.AztecReader
 import com.google.zxing.ReaderException
 import com.google.zxing.Result
@@ -12,15 +13,15 @@ import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.multi.GenericMultipleBarcodeReader
 import org.ligi.passandroid.model.pass.PassBarCodeFormat
 
-/** ARGB pixels, row by row. */
-internal class PixelImage(val pixels: IntArray, val width: Int, val height: Int) {
+/** The luminance of an image, row by row. A grey image needs a quarter of the memory of an ARGB image. */
+internal class PixelImage(val pixels: ByteArray, val width: Int, val height: Int) {
 
     /** A copy that is turned clockwise by [degrees], which is a multiple of 90. */
     fun turned(degrees: Int): PixelImage {
         if (degrees == 0) return this
         val quarter = degrees != 180
         val targetWidth = if (quarter) height else width
-        val target = IntArray(pixels.size)
+        val target = ByteArray(pixels.size)
         for (y in 0 until height) {
             for (x in 0 until width) {
                 val index = when (degrees) {
@@ -36,7 +37,7 @@ internal class PixelImage(val pixels: IntArray, val width: Int, val height: Int)
 
     /** A square of [side] pixels from [left] and [top]. The part outside the image is white. */
     fun window(left: Int, top: Int, side: Int): PixelImage {
-        val target = IntArray(side * side) { -1 }
+        val target = ByteArray(side * side) { -1 }
         val from = maxOf(left, 0)
         val to = minOf(left + side, width)
         for (y in maxOf(top, 0) until minOf(top + side, height)) {
@@ -51,19 +52,33 @@ internal class PixelImage(val pixels: IntArray, val width: Int, val height: Int)
         var light = false
         for (row in maxOf(y - radius, 0) until minOf(y + radius, height) step 2) {
             for (column in maxOf(x - radius, 0) until minOf(x + radius, width) step 2) {
-                if ((pixels[row * width + column] shr 8) and 0xFF < 128) dark = true else light = true
+                if (pixels[row * width + column].toInt() and 0xFF < 128) dark = true else light = true
                 if (dark && light) return true
             }
         }
         return false
     }
 
-    fun inverted() = PixelImage(IntArray(pixels.size) { pixels[it] xor 0x00FFFFFF }, width, height)
+    /** Each [factor]th pixel of each [factor]th row. */
+    fun reduced(factor: Int): PixelImage {
+        if (factor == 1) return this
+        val targetWidth = width / factor
+        val targetHeight = height / factor
+        val target = ByteArray(targetWidth * targetHeight) {
+            pixels[(it / targetWidth) * factor * width + (it % targetWidth) * factor]
+        }
+        return PixelImage(target, targetWidth, targetHeight)
+    }
+
+    fun inverted() = PixelImage(ByteArray(pixels.size) { (255 - pixels[it]).toByte() }, width, height)
+
+    fun source(): LuminanceSource = PlanarYUVLuminanceSource(pixels, width, height, 0, 0, width, height, false)
 }
 
 /** Finds the barcodes of an image and their places. */
 internal object CodeScanner {
 
+    private const val MAX_WINDOW_SCAN_WIDTH = 1100
     private val ROTATIONS = intArrayOf(0, 90, 180, 270)
     private val DECODE_HINTS: Map<DecodeHintType, Any> = mapOf(
         DecodeHintType.TRY_HARDER to true,
@@ -82,7 +97,7 @@ internal object CodeScanner {
         checkCancelled: () -> Unit = {},
     ): List<LocatedCode> {
         val found = mutableListOf<LocatedCode>()
-        fun add(result: Result, scanned: PixelImage, place: (PixelRect) -> PixelRect) {
+        fun add(result: Result, scanned: () -> PixelImage, place: (PixelRect) -> PixelRect) {
             val format = passFormat(result) ?: return
             // The PDF417 reader can turn the image itself. Its points are then in the turned image. One of the
             // four turns of this scan reads the same code upright.
@@ -98,28 +113,43 @@ internal object CodeScanner {
         for (degrees in ROTATIONS) {
             checkCancelled()
             val turned = image.turned(degrees)
-            for (variant in listOf(turned, turned.inverted())) {
-                decode(variant).forEach { result ->
-                    add(result, variant) { CodeGeometry.unrotate(it, degrees, image.width, image.height) }
+            for (inverted in listOf(false, true)) {
+                val source = turned.source().let { if (inverted) it.invert() else it }
+                decode(source).forEach { result ->
+                    add(result, { if (inverted) turned.inverted() else turned }) {
+                        CodeGeometry.unrotate(it, degrees, image.width, image.height)
+                    }
                 }
             }
         }
-        if (tiles) {
-            val half = minOf(image.width, image.height) / 2
-            // ZXing looks for an Aztec code only at the center of an image, so the windows are close together.
-            windows(image, half, half / 4, checkCancelled) { window, left, top ->
-                decodeAztec(window)?.let { add(it, window) { rect -> rect.movedBy(left, top) } }
-            }
-            // A larger Aztec code does not fit in a small window.
-            windows(image, half * 2, half / 2, checkCancelled) { window, left, top ->
-                decodeAztec(window)?.let { add(it, window) { rect -> rect.movedBy(left, top) } }
-            }
-            // A dense grid of codes, for example of PDF417, loses codes in the scan of the full image.
-            windows(image, half, half / 2, checkCancelled) { window, left, top ->
-                decode(window).forEach { add(it, window) { rect -> rect.movedBy(left, top) } }
-            }
-        }
+        if (tiles) scanWindows(image, checkCancelled, ::add)
         return found
+    }
+
+    private fun scanWindows(
+        image: PixelImage,
+        checkCancelled: () -> Unit,
+        add: (Result, () -> PixelImage, (PixelRect) -> PixelRect) -> Unit,
+    ) {
+        // The windows scan a smaller copy of a large page, because this is much faster.
+        val factor = (minOf(image.width, image.height) + MAX_WINDOW_SCAN_WIDTH - 1) / MAX_WINDOW_SCAN_WIDTH
+        val small = image.reduced(factor)
+        val half = minOf(small.width, small.height) / 2
+        fun addAt(result: Result, window: PixelImage, left: Int, top: Int) = add(result, { window }) { rect ->
+            val moved = rect.movedBy(left, top)
+            PixelRect(moved.left * factor, moved.top * factor, moved.right * factor, moved.bottom * factor)
+        }
+        fun addAztec(window: PixelImage, left: Int, top: Int) {
+            decodeAztec(window)?.let { addAt(it, window, left, top) }
+        }
+        // ZXing looks for an Aztec code only at the center of an image, so the windows are close together.
+        windows(small, half, half / 4, checkCancelled, ::addAztec)
+        // A larger Aztec code does not fit in a small window.
+        windows(small, half * 2, half / 2, checkCancelled, ::addAztec)
+        // A dense grid of codes, for example of PDF417, loses codes in the scan of the full image.
+        windows(small, half, half / 2, checkCancelled) { window, left, top ->
+            decode(window.source()).forEach { addAt(it, window, left, top) }
+        }
     }
 
     /** Calls [scan] with each window whose center is on the image and is not blank. */
@@ -148,13 +178,13 @@ internal object CodeScanner {
     private fun NormalizedRect.intersects(other: NormalizedRect) =
         left < other.right && other.left < right && top < other.bottom && other.top < bottom
 
-    private fun codeRect(format: PassBarCodeFormat, result: Result, image: PixelImage): PixelRect {
+    private fun codeRect(format: PassBarCodeFormat, result: Result, image: () -> PixelImage): PixelRect {
         // PDF417 leaves the points of an unreadable guard empty.
         val points = result.resultPoints.filterNotNull().map { it.x to it.y }
         return when {
-            points.isEmpty() -> PixelRect(0f, 0f, image.width.toFloat(), image.height.toFloat())
+            points.isEmpty() -> image().let { PixelRect(0f, 0f, it.width.toFloat(), it.height.toFloat()) }
             format.isQuadratic() || format == PassBarCodeFormat.PDF_417 -> CodeGeometry.cornerRect(format, points)
-            else -> barRect(image, points)
+            else -> barRect(image(), points)
         }
     }
 
@@ -177,10 +207,9 @@ internal object CodeScanner {
     }
 
     /** A page can hold several barcodes; the multi reader finds all of them. */
-    private fun decode(image: PixelImage): List<Result> {
+    private fun decode(source: LuminanceSource): List<Result> {
         val reader = MultiFormatReader().apply { setHints(DECODE_HINTS) }
         return try {
-            val source = RGBLuminanceSource(image.width, image.height, image.pixels)
             val binary = BinaryBitmap(HybridBinarizer(source))
             val multiple = GenericMultipleBarcodeReader(reader)
                 .decodeMultiple(binary, DECODE_HINTS)
@@ -196,8 +225,7 @@ internal object CodeScanner {
     }
 
     private fun decodeAztec(image: PixelImage): Result? = try {
-        val source = RGBLuminanceSource(image.width, image.height, image.pixels)
-        AztecReader().decode(BinaryBitmap(HybridBinarizer(source)))
+        AztecReader().decode(BinaryBitmap(HybridBinarizer(image.source())))
     } catch (error: ReaderException) {
         null
     } catch (error: RuntimeException) {

@@ -34,6 +34,17 @@ class CodeLocationCacheTest {
     }
 
     @Test
+    fun aPageWithoutMemoryIsNotScannedAndTheScanIsNotStored() {
+        val file = File(folder.root, "entry.json")
+
+        val scan = load(file, 2) { page -> if (page == 0) throw OutOfMemoryError() else listOf(code.copy(pageIndex = page)) }
+
+        assertThat(scan.scannedPages).containsExactly(1)
+        assertThat(scan.codes.map { it.pageIndex }).containsExactly(1)
+        assertThat(file).doesNotExist()
+    }
+
+    @Test
     fun aScanUpToThePageLimitIsStored() {
         val file = File(folder.root, "entry.json")
 

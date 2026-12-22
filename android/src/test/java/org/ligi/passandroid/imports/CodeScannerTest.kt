@@ -25,7 +25,7 @@ class CodeScannerTest {
     ) {
         private val matrix = MultiFormatWriter().encode(message, format, width, height, mapOf(EncodeHintType.MARGIN to 0))
         private val image = PixelImage(
-            IntArray(matrix.width * matrix.height) { if (matrix[it % matrix.width, it / matrix.width]) BLACK else WHITE },
+            ByteArray(matrix.width * matrix.height) { if (matrix[it % matrix.width, it / matrix.width]) BLACK else WHITE },
             matrix.width,
             matrix.height,
         ).turned(if (turned) 90 else 0)
@@ -49,7 +49,7 @@ class CodeScannerTest {
     }
 
     private fun page(vararg codes: Drawn, width: Int = 800, height: Int = 1100): PixelImage {
-        val page = PixelImage(IntArray(width * height) { WHITE }, width, height)
+        val page = PixelImage(ByteArray(width * height) { WHITE }, width, height)
         codes.forEach { it.draw(page) }
         return page
     }
@@ -120,6 +120,14 @@ class CodeScannerTest {
     }
 
     @Test
+    fun aCodeOfALargePageKeepsItsPlace() {
+        val aztec = Drawn("aztec-wide-page", BarcodeFormat.AZTEC, 150, 200, 300)
+        val page = page(aztec, width = 2048, height = 2896)
+
+        assertFinds(CodeScanner.scan(page, 0, true), page, aztec)
+    }
+
+    @Test
     fun aTurnedPdf417CodeComesOnce() =
         assertScan(true, Drawn("PDF417-TURNED", BarcodeFormat.PDF_417, 200, 300, 300, 100, turned = true))
 
@@ -149,7 +157,7 @@ class CodeScannerTest {
     }
 
     private companion object {
-        const val BLACK = 0xFF000000.toInt()
-        const val WHITE = -1
+        const val BLACK: Byte = 0
+        const val WHITE: Byte = -1
     }
 }

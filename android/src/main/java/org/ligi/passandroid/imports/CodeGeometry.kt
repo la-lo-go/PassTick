@@ -32,7 +32,7 @@ internal object CodeGeometry {
      * The rectangle of a one-dimensional code from the horizontal line that the reader decoded. The ends grow to
      * the quiet zone. The rows above and below belong to the code while they show the same bars.
      */
-    fun barRect(pixels: IntArray, width: Int, height: Int, x1: Float, x2: Float, y: Float): PixelRect {
+    fun barRect(pixels: ByteArray, width: Int, height: Int, x1: Float, x2: Float, y: Float): PixelRect {
         val row = y.toInt().coerceIn(0, height - 1)
         val start = x1.toInt().coerceIn(0, width - 1)
         val end = x2.toInt().coerceIn(start, width - 1)
@@ -72,8 +72,7 @@ internal object CodeGeometry {
         return PixelRect(left.toFloat(), top - missing / 2, right.toFloat(), bottom + missing / 2)
     }
 
-    private fun luminance(pixel: Int): Int =
-        (((pixel shr 16) and 0xFF) + 2 * ((pixel shr 8) and 0xFF) + (pixel and 0xFF)) / 4
+    private fun luminance(pixel: Byte): Int = pixel.toInt() and 0xFF
 
     /**
      * Maps a rectangle from a scan that was turned clockwise by [degrees] back to the upright image of

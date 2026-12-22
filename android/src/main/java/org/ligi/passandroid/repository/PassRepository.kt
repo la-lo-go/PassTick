@@ -446,24 +446,15 @@ class FilePassRepository(
         }
     }
 
-    /** The codes of the page that [open] gives, or null if the page fails. */
+    /** The codes of the page that [open] gives, or null if the page does not open. */
     private suspend fun scanPage(index: Int, open: () -> Bitmap?): List<LocatedCode>? {
         val job = currentCoroutineContext()
         job.ensureActive()
+        val page = open() ?: return null
         return try {
-            open()?.let { page ->
-                try {
-                    DocumentImportProcessor.locateCodes(page, index) { job.ensureActive() }
-                } finally {
-                    page.recycle()
-                }
-            }
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            null
-        } catch (error: OutOfMemoryError) {
-            null
+            DocumentImportProcessor.locateCodes(page, index) { job.ensureActive() }
+        } finally {
+            page.recycle()
         }
     }
 

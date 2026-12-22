@@ -1,5 +1,6 @@
 package org.ligi.passandroid.imports
 
+import kotlin.coroutines.cancellation.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
 import org.ligi.passandroid.model.pass.PassBarCodeFormat
@@ -9,8 +10,8 @@ import java.io.File
 internal object CodeLocationCache {
 
     /**
-     * The stored scan of [sourceKey], or else a new scan. [scanPage] returns null for a page that fails. Only a
-     * scan without a failed page is stored, and only while the pass exists.
+     * The stored scan of [sourceKey], or else a new scan. A page fails if [scanPage] returns null or throws, also
+     * without memory. Only a scan without a failed page is stored, and only while the pass exists.
      */
     suspend fun load(
         file: File,
@@ -20,7 +21,17 @@ internal object CodeLocationCache {
         scanPage: suspend (Int) -> List<LocatedCode>?,
     ): CodeScan {
         read(file, sourceKey)?.let { return it }
-        val pages = (0 until minOf(pageCount, DocumentImportProcessor.MAX_DETECTION_PAGES)).associateWith { scanPage(it) }
+        val pages = (0 until minOf(pageCount, DocumentImportProcessor.MAX_DETECTION_PAGES)).associateWith { page ->
+            try {
+                scanPage(page)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                null
+            } catch (error: OutOfMemoryError) {
+                null
+            }
+        }
         val scanned = pages.mapNotNull { (index, codes) -> codes?.let { index to it } }.toMap()
         val scan = CodeScan(scanned.values.flatten(), scanned.keys)
         if (scanned.size == pages.size && passExists()) write(file, sourceKey, scan)

@@ -162,9 +162,17 @@ object DocumentImportProcessor {
     fun locateCodes(bitmap: Bitmap, pageIndex: Int, checkCancelled: () -> Unit): List<LocatedCode> =
         CodeScanner.scan(bitmap.toPixelImage(), pageIndex, tiles = true, checkCancelled)
 
+    // One row at a time, so no ARGB copy of the whole page is in memory.
     private fun Bitmap.toPixelImage(): PixelImage {
-        val pixels = IntArray(width * height)
-        getPixels(pixels, 0, width, 0, 0, width, height)
+        val pixels = ByteArray(width * height)
+        val row = IntArray(width)
+        for (y in 0 until height) {
+            getPixels(row, 0, width, 0, y, width, 1)
+            for (x in 0 until width) {
+                val color = row[x]
+                pixels[y * width + x] = ((Color.red(color) + 2 * Color.green(color) + Color.blue(color)) / 4).toByte()
+            }
+        }
         return PixelImage(pixels, width, height)
     }
 
