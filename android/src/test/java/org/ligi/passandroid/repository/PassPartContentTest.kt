@@ -24,6 +24,20 @@ class PassPartContentTest {
         return partContent(source, PartPlan(listOf(own), null), null).pass
     }
 
+    private fun artworkOfAPart(isAppMade: Boolean): List<PassArtworkKind> {
+        val artwork = listOf(PassArtworkKind.ICON, PassArtworkKind.STRIP, PassArtworkKind.THUMBNAIL)
+            .map { PassArtworkSnapshot(it, byteArrayOf(1)) }
+        val source = part().copy(barcodes = listOf(own), artwork = artwork, isAppMade = isAppMade)
+        return partContent(source, PartPlan(listOf(own), null), null).pass.artwork.map { it.kind }
+    }
+
+    @Test
+    fun theTicketImagesOfAPassMadeInTheAppFollowThePhotoRule() {
+        assertThat(artworkOfAPart(isAppMade = true)).containsExactly(PassArtworkKind.ICON)
+        assertThat(artworkOfAPart(isAppMade = false))
+            .containsExactly(PassArtworkKind.ICON, PassArtworkKind.STRIP, PassArtworkKind.THUMBNAIL)
+    }
+
     @Test
     fun aPartHasNoNotes() {
         assertThat(part().notes).isEmpty()

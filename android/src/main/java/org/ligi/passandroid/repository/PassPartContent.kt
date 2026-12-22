@@ -20,7 +20,7 @@ import org.ligi.passandroid.model.pass.PassImpl
 import java.io.File
 import java.util.UUID
 
-/** The images of an imported document that show all its tickets. */
+/** The images that can show all the tickets of a pass that follows the photo rule. */
 private val DOCUMENT_IMAGE_KINDS = setOf(PassArtworkKind.STRIP, PassArtworkKind.THUMBNAIL)
 
 /** The page that a part shows. [sizePt] is the size of a PDF page. A photo has none. */
@@ -43,8 +43,7 @@ internal fun loadPartPage(directory: File, pageIndex: Int): PartPage {
 
 /** Keeps only what [plan] permits, under a new id. */
 internal fun partContent(source: PassSnapshot, plan: PartPlan, page: PartPage?): PartContent {
-    val isDocument = source.isImportedDocument
-    val kept = source.artwork.filterNot { isDocument && it.kind in DOCUMENT_IMAGE_KINDS }
+    val kept = source.artwork.filterNot { source.followsPhotoRule && it.kind in DOCUMENT_IMAGE_KINDS }
     val pageArtwork = page?.let {
         val image = checkNotNull(BitmapFactory.decodeByteArray(it.image, 0, it.image.size)) { "Cannot read the pass image" }
         val thumbnail = DocumentImportProcessor.scaleToMaxDimension(image, THUMBNAIL_MAX_DIMENSION)
@@ -63,9 +62,9 @@ internal fun partContent(source: PassSnapshot, plan: PartPlan, page: PartPage?):
         barcodeAlternativeText = first?.alternativeText,
         barcodes = plan.codes,
         artwork = kept + pageArtwork,
-        importSource = source.importSource.takeIf { !isDocument || page != null },
+        importSource = source.importSource.takeIf { page != null },
         hasDocument = page?.sizePt != null,
-        documentPageCount = if (page != null) 1 else 0,
+        documentPageCount = if (source.isImportedDocument && page != null) 1 else 0,
         // Free text can tell the codes of the other tickets.
         notes = "",
         description = source.description.takeIf(::isSafe).orEmpty(),
@@ -74,7 +73,13 @@ internal fun partContent(source: PassSnapshot, plan: PartPlan, page: PartPage?):
     return PartContent(pass, page)
 }
 
-internal val PassSnapshot.isImportedDocument: Boolean get() = importSource != null || hasDocument
+private val PassSnapshot.isImportedDocument: Boolean get() = importSource != null || hasDocument
+
+/**
+ * True when a part takes an image of the pass only if the code scan finds nothing but its code there. The images of
+ * a pass of an issuer are its design and stay.
+ */
+internal val PassSnapshot.followsPhotoRule: Boolean get() = isImportedDocument || isAppMade
 
 /**
  * Writes the files of a part pass into the empty [directory]. It writes only these files, so no file of the original

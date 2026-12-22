@@ -71,17 +71,17 @@ fun canExport(parts: List<PassPart>, scanLoaded: Boolean): Boolean = scanLoaded 
 internal data class PartPlan(val codes: List<PassBarcodeSnapshot>, val page: Int?)
 
 /**
- * The privacy rules of a code or page part. [codes] are the codes that the pass shows. A pass that is not an imported
- * document has no page. [scan] is null when the codes of the document are unknown.
+ * The privacy rules of a code or page part. [codes] are the codes that the pass shows. A pass that does not follow the
+ * photo rule has no page. [scan] is null when the codes of the document are unknown.
  */
-internal fun planPart(part: PassPart, codes: List<PassBarcodeSnapshot>, isDocument: Boolean, scan: CodeScan?): PartPlan =
+internal fun planPart(part: PassPart, codes: List<PassBarcodeSnapshot>, followsPhotoRule: Boolean, scan: CodeScan?): PartPlan =
     when (part) {
         PassPart.Whole -> error("The whole pass has no plan")
         is PassPart.Code -> {
             val code = codes.getOrNull(part.index)
             check(code != null && code.format == part.format && code.message == part.message) { "The codes of the pass changed" }
             // This scan must agree with the scan of the page switch.
-            val found = scan?.takeIf { isDocument }?.pageFor(code)
+            val found = scan?.takeIf { followsPhotoRule }?.pageFor(code)
             PartPlan(listOf(code), part.page?.takeIf { it == found })
         }
         is PassPart.Page -> {

@@ -101,6 +101,7 @@ data class PassUiModel(
     val hasDocument: Boolean = false,
     val documentPageCount: Int = 0,
     val barcodes: List<PassBarcodeUiModel> = emptyList(),
+    val isAppMade: Boolean = false,
 ) {
     val isPinned: Boolean get() = isFavorite
 
@@ -141,6 +142,7 @@ data class PassUiModel(
             importSource = pass.importSource,
             hasDocument = pass.hasDocument,
             documentPageCount = pass.documentPageCount,
+            isAppMade = pass.isAppMade,
             barcodes = pass.barcodes.map { PassBarcodeUiModel(it.format, it.message, it.alternativeText) },
         )
 

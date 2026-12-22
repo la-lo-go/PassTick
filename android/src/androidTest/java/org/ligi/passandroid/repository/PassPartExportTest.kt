@@ -20,6 +20,7 @@ import org.ligi.passandroid.TestApp
 import org.ligi.passandroid.export.PassExportRequest
 import org.ligi.passandroid.export.PassPart
 import org.ligi.passandroid.export.pageFor
+import org.ligi.passandroid.functions.APP
 import org.ligi.passandroid.imports.DocumentImportProcessor
 import org.ligi.passandroid.imports.ImportSource
 import org.ligi.passandroid.injections.FixedPassListPassStore
@@ -27,6 +28,7 @@ import org.ligi.passandroid.model.AndroidFileSystemPassStore
 import org.ligi.passandroid.model.createPassMoshi
 import org.ligi.passandroid.model.pass.BarCode
 import org.ligi.passandroid.model.pass.PassBarCodeFormat
+import org.ligi.passandroid.model.pass.PassField
 import org.ligi.passandroid.model.pass.PassImpl
 import org.ligi.passandroid.platform.PassImageExporter
 import org.ligi.passandroid.platform.createDownload
@@ -45,6 +47,9 @@ class PassPartExportTest {
         name: String,
         messages: List<String>,
         source: ImportSource? = ImportSource.PDF,
+        app: String? = null,
+        description: String = "Concert",
+        edit: PassImpl.() -> Unit = {},
     ): Stored {
         val directory = File(context.cacheDir, name).apply {
             deleteRecursively()
@@ -52,7 +57,8 @@ class PassPartExportTest {
         }
         File(context.cacheDir, "code-locations/$name.json").delete()
         val pass = PassImpl(name).apply {
-            description = "Concert"
+            this.description = description
+            this.app = app
             importSource = source
             documentPageCount = if (source == null) 0 else messages.size
             serial = "serial-of-the-original"
@@ -62,6 +68,7 @@ class PassPartExportTest {
             val codes = messages.map { BarCode(PassBarCodeFormat.QR_CODE, it) }
             barCode = codes.firstOrNull()
             barCodes = codes.drop(1).toMutableList()
+            edit()
         }
         File(directory, "main.json").writeText(moshi.adapter(PassImpl::class.java).toJson(pass))
         val store = FixedPassListPassStore(listOf(pass)).apply { pathForId = directory }
@@ -81,6 +88,13 @@ class PassPartExportTest {
         val bitmap = Bitmap.createBitmap(pixels, CODE_SIZE, CODE_SIZE, Bitmap.Config.ARGB_8888)
         val top = 80 + index * (CODE_SIZE + 80)
         canvas.drawBitmap(bitmap, null, Rect(180, top, 180 + CODE_SIZE, top + CODE_SIZE), null)
+    }
+
+    private fun Stored.writeImage(name: String, messages: List<String>): ByteArray {
+        val image = Bitmap.createBitmap(PAGE_WIDTH, PAGE_HEIGHT, Bitmap.Config.ARGB_8888)
+        image.eraseColor(Color.WHITE)
+        drawCodes(Canvas(image), messages)
+        return DocumentImportProcessor.encodePng(image).also { File(directory, name).writeBytes(it) }
     }
 
     /** A document and the images that the import makes of its first page. */
@@ -259,6 +273,44 @@ class PassPartExportTest {
     }
 
     @Test
+    fun theStripOfAPassMadeInTheAppStaysOnlyWhenItShowsOnlyThatCode() {
+        listOf(listOf("ticket-one", "ticket-two"), listOf("ticket-one")).forEach { onImage ->
+            val stored = stored("part-app-${onImage.size}", listOf("ticket-one", "ticket-two"), source = null, app = APP)
+            val image = stored.writeImage("strip.png", onImage)
+            File(stored.directory, "thumbnail.png").writeBytes(image)
+
+            val part = stored.export(stored.code(0))
+
+            if (onImage.size > 1) {
+                assertThat(part.fileNames()).containsExactly("main.json")
+            } else {
+                assertThat(part.fileNames()).containsExactlyInAnyOrder("main.json", "strip.png", "thumbnail.png")
+                assertThat(part.visibleCodes()).containsExactly("ticket-one")
+                assertThat(stored.export(stored.code(0, includePage = false)).fileNames()).containsExactly("main.json")
+            }
+        }
+    }
+
+    @Test
+    fun aThumbnailWithoutAStripStaysOutOfAPart() {
+        val stored = stored("part-thumbnail", listOf("ticket-one", "ticket-two"), source = null, app = APP)
+        stored.writeImage("thumbnail.png", listOf("ticket-one", "ticket-two"))
+
+        assertThat(stored.export(stored.code(0)).fileNames()).containsExactly("main.json")
+    }
+
+    @Test
+    fun aPartFileHasNoTextOfAnotherTicket() {
+        val stored = stored("part-text", TICKETS, description = "Concert ticket-three") {
+            fields = mutableListOf(PassField(null, "Seat", "12", false), PassField(null, "Friend", "ticket-two", true))
+        }
+
+        val json = File(stored.export(stored.code(0)), "main.json").readText()
+
+        assertThat(json).contains("Seat").doesNotContain("ticket-two", "ticket-three", "Friend")
+    }
+
+    @Test
     fun theWholePassExportIsThePassDirectory() {
         val stored = stored("part-whole", TICKETS)
         stored.writeDocument(TICKETS.map(::listOf))
@@ -266,6 +318,9 @@ class PassPartExportTest {
         val whole = stored.export(PassPart.Whole)
 
         assertThat(whole.fileNames()).containsExactlyInAnyOrderElementsOf(stored.directory.fileNames())
+        stored.directory.fileNames().forEach {
+            assertThat(File(whole, it).readBytes()).`as`(it).isEqualTo(File(stored.directory, it).readBytes())
+        }
     }
 
     @Test

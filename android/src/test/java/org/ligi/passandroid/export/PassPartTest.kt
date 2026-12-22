@@ -24,11 +24,11 @@ class PassPartTest {
     private fun part(index: Int, page: Int? = index) =
         PassPart.Code(index, QR_CODE, codes[index].message!!, page)
 
-    private fun pageOfSecondCode(scan: CodeScan?) = planPart(part(1), codes, isDocument = true, scan).page
+    private fun pageOfSecondCode(scan: CodeScan?) = planPart(part(1), codes, followsPhotoRule = true, scan).page
 
     @Test
     fun aCodeThatIsAloneOnItsPageKeepsThePage() {
-        val plan = planPart(part(1), codes, isDocument = true, scan(at("one", 0), at("two", 1), at("three", 2)))
+        val plan = planPart(part(1), codes, followsPhotoRule = true, scan(at("one", 0), at("two", 1), at("three", 2)))
 
         assertThat(plan.codes).containsExactly(codes[1])
         assertThat(plan.page).isEqualTo(1)
@@ -58,8 +58,8 @@ class PassPartTest {
 
     @Test
     fun aPageGoesOutOnlyWhenTheOfferedAndTheFoundPageAgree() {
-        assertThat(planPart(part(1, page = 2), codes, isDocument = true, scan(at("two", 1))).page).isNull()
-        assertThat(planPart(part(1, page = null), codes, isDocument = true, scan(at("two", 1))).page).isNull()
+        assertThat(planPart(part(1, page = 2), codes, followsPhotoRule = true, scan(at("two", 1))).page).isNull()
+        assertThat(planPart(part(1, page = null), codes, followsPhotoRule = true, scan(at("two", 1))).page).isNull()
     }
 
     @Test
@@ -69,7 +69,7 @@ class PassPartTest {
 
     @Test
     fun theUserCanLeaveThePageOut() {
-        val plan = planPart(part(1, page = null), codes, isDocument = true, scan(at("two", 1)))
+        val plan = planPart(part(1, page = null), codes, followsPhotoRule = true, scan(at("two", 1)))
 
         assertThat(plan.page).isNull()
         assertThat(PartSelection(PartScope.SEPARATE, includePage = false).parts(codes.take(2), 0, codes::indexOf))
@@ -78,16 +78,16 @@ class PassPartTest {
 
     @Test
     fun aPassThatIsNotADocumentNeverHasAPage() {
-        assertThat(planPart(part(1), codes, isDocument = false, scan(at("two", 0))).page).isNull()
+        assertThat(planPart(part(1), codes, followsPhotoRule = false, scan(at("two", 0))).page).isNull()
     }
 
     @Test
     fun aPagePartHasOnlyTheCodesOfThePage() {
         val scan = scan(at("one", 0), at("three", 0), at("two", 1), at("not in the pass", 0))
 
-        assertThat(planPart(PassPart.Page(0), codes, isDocument = true, scan)).isEqualTo(PartPlan(listOf(codes[0], codes[2]), 0))
-        assertThat(planPart(PassPart.Page(2), codes, isDocument = true, scan)).isEqualTo(PartPlan(emptyList(), 2))
-        assertThat(planPart(PassPart.Page(1), codes, isDocument = true, null)).isEqualTo(PartPlan(emptyList(), 1))
+        assertThat(planPart(PassPart.Page(0), codes, followsPhotoRule = true, scan)).isEqualTo(PartPlan(listOf(codes[0], codes[2]), 0))
+        assertThat(planPart(PassPart.Page(2), codes, followsPhotoRule = true, scan)).isEqualTo(PartPlan(emptyList(), 2))
+        assertThat(planPart(PassPart.Page(1), codes, followsPhotoRule = true, null)).isEqualTo(PartPlan(emptyList(), 1))
     }
 
     @Test
@@ -137,9 +137,9 @@ class PassPartTest {
 
     @Test
     fun aCodePartFailsWhenThePassHasAnotherCodeThere() {
-        assertThatThrownBy { planPart(part(1), listOf(codes[0], codes[2]), isDocument = true, null) }
+        assertThatThrownBy { planPart(part(1), listOf(codes[0], codes[2]), followsPhotoRule = true, null) }
             .hasMessageContaining("changed")
-        assertThatThrownBy { planPart(part(2), codes.take(2), isDocument = true, null) }.hasMessageContaining("changed")
+        assertThatThrownBy { planPart(part(2), codes.take(2), followsPhotoRule = true, null) }.hasMessageContaining("changed")
     }
 
     @Test

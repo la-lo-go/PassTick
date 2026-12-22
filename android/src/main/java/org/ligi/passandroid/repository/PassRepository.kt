@@ -133,6 +133,8 @@ data class PassSnapshot(
     val hasDocument: Boolean = false,
     val documentPageCount: Int = 0,
     val barcodes: List<PassBarcodeSnapshot> = emptyList(),
+    /** False for a pass of an issuer. */
+    val isAppMade: Boolean = false,
 ) {
     val isPinned: Boolean get() = isFavorite
     val isTrashed: Boolean get() = trashedAtEpochMillis != null
@@ -501,9 +503,9 @@ class FilePassRepository(
     private suspend fun buildPart(id: String, part: PassPart): PartContent {
         val source = storedSnapshot(id)
         // A failed scan leaves the document out of a code part.
-        val scan = if (source.isImportedDocument) locateCodes(id).getOrNull() else null
+        val scan = if (source.followsPhotoRule) locateCodes(id).getOrNull() else null
         val codes = source.barcodes.filter { it.format != null && !it.message.isNullOrBlank() }
-        val plan = planPart(part, codes, source.isImportedDocument, scan)
+        val plan = planPart(part, codes, source.followsPhotoRule, scan)
         val page = plan.page?.let { loadPartPage(passStore.getPathForID(id), it) }
         return partContent(source, plan, page)
     }
@@ -1022,6 +1024,7 @@ private fun Pass.toSnapshot(
     barcodes = (listOfNotNull(barCode) + barCodes)
         .distinctBy { it.format to it.message }
         .map { PassBarcodeSnapshot(it.format, it.message, it.alternativeText) },
+    isAppMade = app == APP,
 )
 
 /**

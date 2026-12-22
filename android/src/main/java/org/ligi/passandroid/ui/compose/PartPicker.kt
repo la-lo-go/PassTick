@@ -49,9 +49,12 @@ val PassUiModel.offersParts: Boolean get() = partScopes(displayableCodes().size,
 
 internal fun PassUiModel.codeSnapshots() = displayableCodes().map { PassBarcodeSnapshot(it.format, it.message, it.alternativeText) }
 
+/** True when the code scan decides if a part can show an image of the pass. */
+private val PassUiModel.followsPhotoRule: Boolean get() = isDocumentPass || isAppMade
+
 /** The page or photo that a part with this code can offer to the user. */
 private fun PassUiModel.offeredPage(code: PassBarcodeSnapshot, scan: CodeScan?): Int? =
-    scan?.takeIf { isDocumentPass }?.pageFor(code)
+    scan?.takeIf { followsPhotoRule }?.pageFor(code)
 
 /** The parts of the choice. Without a [scan] no code part takes a page. */
 fun PassUiModel.parts(selection: PartSelection, scan: CodeScan?): List<PassPart> =
@@ -62,7 +65,7 @@ internal data class LoadedScan(val scan: CodeScan?, val isLoaded: Boolean)
 
 @Composable
 internal fun rememberCodeScan(pass: PassUiModel, codeScan: suspend (String) -> CodeScan?): LoadedScan {
-    val needed = pass.isDocumentPass && pass.offersParts
+    val needed = pass.followsPhotoRule && pass.offersParts
     val loaded by produceState(LoadedScan(null, !needed), pass.id, needed) {
         if (needed) value = LoadedScan(codeScan(pass.id), true)
     }

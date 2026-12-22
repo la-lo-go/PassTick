@@ -45,9 +45,11 @@ The export draws a white card with the fields as a plain list. The labels are fi
 
 A pass can hold the tickets of several persons. A part is the whole pass, one code, or one PDF page. All exports use the same part content.
 
-- One code: the pass data with only this code. The page of the code is available only when the scan completed for that page and found one code there. The user can leave that page out. A scan cannot prove that a page has no other code, so the screen asks the user to check it. An imported photo follows the same rule.
+- One code: the pass data with only this code. The page of the code is available only when the scan completed for that page and found one code there. The user must see the switch for that page, and can leave the page out. A scan cannot prove that a page has no other code, so the screen asks the user to check it. An imported photo follows the same rule. So does the image of a pass made in the app. The images of a pass of an issuer stay.
 - One page: that page, with the pass codes on it.
 - A part of an imported document never holds the other pages, the original file, or the strip and thumbnail of the document. A pass file of a part holds only the files that the app writes for it.
+- A part has no notes. It drops each field and the description that holds the text of a code outside the part. File names follow the same rule.
+- Each share of a part writes a new cache folder.
 - A part gets a new id. It does not keep the serial, pass identifier, token, or web service address of the original. It has no issuer signature.
 - The page of a part is an image at about 200 dpi, so no text of another page remains.
 
