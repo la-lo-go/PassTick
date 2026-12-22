@@ -5,6 +5,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.ligi.passandroid.model.pass.PassBarCodeFormat
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /** Stores the codes of one document. [read] returns null when a new scan is necessary. */
 internal object CodeLocationCache {
@@ -89,7 +91,10 @@ internal object CodeLocationCache {
         runCatching {
             file.parentFile?.mkdirs()
             val json = JSONObject().put("key", sourceKey).put("codes", array).put("pages", JSONArray(scan.scannedPages.toList()))
-            file.writeText(json.toString())
+            // A reader never sees a half written file.
+            val temporary = File.createTempFile(file.name, null, file.parentFile)
+            temporary.writeText(json.toString())
+            Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         }
     }
 }
