@@ -365,6 +365,17 @@ internal fun AppNavDisplay(dependencies: AppNavigationDependencies) {
                 )
             }
             entry<AppDestination.ExportImage> { destination ->
+                if (destination.passId in dependencies.protectedPassIds &&
+                    destination.passId !in dependencies.authenticatedPassIds &&
+                    !dependencies.protectedPassesUnlocked
+                ) {
+                    // The pass detail below asks for the unlock again.
+                    LaunchedEffect(destination.passId) { dependencies.onBack() }
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(stringResource(R.string.app_unlocking_protected_pass))
+                    }
+                    return@entry
+                }
                 ExportImageScreen(
                     pass = state.passes.firstOrNull { it.id == destination.passId },
                     settings = state.settings.imageExport,

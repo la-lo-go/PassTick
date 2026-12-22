@@ -855,16 +855,21 @@ fun PassTickApp(
                 ),
             )
             state.passes.firstOrNull { it.id == partSheetPassId }?.let { pass ->
-                PartSheet(
-                    pass = pass,
-                    saves = partSheetSaves,
-                    codeScan = viewModel::codeScan,
-                    onDismiss = { partSheetPassId = null },
-                    onConfirm = { parts ->
-                        partSheetPassId = null
-                        if (partSheetSaves) savePassFiles(pass, parts) else viewModel.onAction(AppAction.SharePass(pass.id, parts))
-                    },
-                )
+                // The sheet survives a rotation and the unlock does not.
+                if (requiresProtection(pass) && pass.id !in authenticatedPassIds && !protectedPassesRevealed) {
+                    LaunchedEffect(pass.id) { partSheetPassId = null }
+                } else {
+                    PartSheet(
+                        pass = pass,
+                        saves = partSheetSaves,
+                        codeScan = viewModel::codeScan,
+                        onDismiss = { partSheetPassId = null },
+                        onConfirm = { parts ->
+                            partSheetPassId = null
+                            if (partSheetSaves) savePassFiles(pass, parts) else viewModel.onAction(AppAction.SharePass(pass.id, parts))
+                        },
+                    )
+                }
             }
             if (showImportSourceSheet) {
                 ImportSourceSheet(
