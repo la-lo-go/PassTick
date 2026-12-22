@@ -27,10 +27,15 @@ internal fun Modifier.transformGestures(
         awaitEachGesture {
             awaitFirstDown(requireUnconsumed = false)
             var transformed = false
+            var travelled = Offset.Zero
             var event = awaitPointerEvent()
             while (event.changes.any { it.pressed }) {
                 val pressedCount = event.changes.count { it.pressed }
-                if (pressedCount > 1 || scaleProvider.value() > 1f) {
+                if (scaleProvider.value() > 1f) travelled += event.calculatePan()
+                // A finger that taps also moves a little, so one pointer starts the pan only after the touch slop.
+                val panning = scaleProvider.value() > 1f &&
+                    (transformed || travelled.getDistance() > viewConfiguration.touchSlop)
+                if (pressedCount > 1 || panning) {
                     transformed = true
                     gestureHandler.value(event.calculateZoom(), event.calculatePan())
                     event.changes.forEach { it.consume() }
