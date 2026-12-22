@@ -1170,6 +1170,7 @@ private fun PassDraft.toPassUpdate(): PassUpdate {
     codes = codes.map { org.ligi.passandroid.repository.PassBarcodeSnapshot(it.format, it.message, it.alternativeText) },
     artworkUpdates = artworkUpdates.map { PassArtworkUpdate(it.kind, it.uri) },
     artworkRemovals = artworkRemovals,
+    artworkCrops = artworkCrops,
     calendarTimeSpan = toTimeSpan(),
     locations = locations.map { location ->
         PassLocationSnapshot(

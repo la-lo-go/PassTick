@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.ExpandLess
@@ -66,7 +67,6 @@ import org.ligi.passandroid.functions.getHumanCategoryString
 import org.ligi.passandroid.navigation.PassDateField
 import org.ligi.passandroid.repository.PassArtworkKind
 import org.ligi.passandroid.ui.barcode.PassCodeImage
-import org.ligi.passandroid.ui.state.PassArtworkDraft
 import org.ligi.passandroid.ui.state.PassCodeDraft
 import org.ligi.passandroid.ui.state.PassDraft
 import org.ligi.passandroid.ui.state.PassFieldUiModel
@@ -401,55 +401,55 @@ private val PassArtworkKind.label: Int
     }
 
 @Composable
-internal fun ImagesEditor(pass: PassUiModel?, draft: PassDraft, onChange: (PassDraft) -> Unit) {
+internal fun ImagesEditor(pass: PassUiModel?, draft: PassDraft, onCrop: (PassArtworkKind) -> Unit, onChange: (PassDraft) -> Unit) {
     var pendingKind by remember { mutableStateOf<PassArtworkKind?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         val kind = pendingKind
         pendingKind = null
-        if (uri != null && kind != null) {
-            onChange(
-                draft.copy(
-                    artworkUpdates = draft.artworkUpdates.filterNot { it.kind == kind } + PassArtworkDraft(kind, uri),
-                    artworkRemovals = draft.artworkRemovals - kind,
-                ),
-            )
-        }
+        if (uri != null && kind != null) onChange(draft.withImage(kind, uri))
+    }
+    fun pick(kind: PassArtworkKind) {
+        pendingKind = kind
+        picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
     PassArtworkKind.entries.forEach { kind ->
-        val existing = pass?.artwork?.firstOrNull { it.kind == kind }?.takeIf { kind !in draft.artworkRemovals }
+        val stored = pass?.artwork?.any { it.kind == kind } == true
         val replaced = draft.artworkUpdates.any { it.kind == kind }
+        val present = draft.hasImage(pass, kind)
         val name = stringResource(kind.label)
+        val image = rememberCroppedImage(pass, draft, kind)
         Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
             Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                    if (existing != null && !replaced) {
-                        AdaptivePassArtwork(existing.bytes, kind, draft.accentColor, name, Modifier.fillMaxSize())
+                    if (image != null) {
+                        AdaptivePassArtwork(image, kind, draft.accentColor, name, Modifier.fillMaxSize())
                     } else {
                         Icon(Icons.Default.Image, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Column(Modifier.weight(1f).padding(start = 12.dp)) {
                     Text(name, style = MaterialTheme.typography.bodyLarge)
                     val status = when {
                         replaced -> R.string.edit_pass_image_new
-                        existing == null -> R.string.edit_pass_image_none
+                        !present -> R.string.edit_pass_image_none
                         else -> null
                     }
                     status?.let { Text(stringResource(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    // Under the name, so that the name keeps its width next to the icon buttons.
+                    if (present) {
+                        TextButton(onClick = { pick(kind) }, contentPadding = PaddingValues(0.dp)) {
+                            Text(stringResource(R.string.edit_pass_replace_image))
+                        }
+                    }
                 }
-                TextButton(onClick = {
-                    pendingKind = kind
-                    picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                }) { Text(stringResource(if (existing != null || replaced) R.string.edit_pass_replace_image else R.string.edit_pass_add_image)) }
-                if (existing != null || replaced) {
-                    IconButton(onClick = {
-                        onChange(
-                            draft.copy(
-                                artworkUpdates = draft.artworkUpdates.filterNot { it.kind == kind },
-                                artworkRemovals = if (pass?.artwork?.any { it.kind == kind } == true) draft.artworkRemovals + kind else draft.artworkRemovals,
-                            ),
-                        )
-                    }) { Icon(Icons.Default.Delete, stringResource(R.string.edit_pass_remove_image, name)) }
+                if (!present) TextButton(onClick = { pick(kind) }) { Text(stringResource(R.string.edit_pass_add_image)) }
+                if (present) {
+                    IconButton(onClick = { onCrop(kind) }) {
+                        Icon(Icons.Default.Crop, stringResource(R.string.edit_pass_crop_named_image, name))
+                    }
+                    IconButton(onClick = { onChange(draft.withoutImage(kind, stored)) }) {
+                        Icon(Icons.Default.Delete, stringResource(R.string.edit_pass_remove_image, name))
+                    }
                 }
             }
         }

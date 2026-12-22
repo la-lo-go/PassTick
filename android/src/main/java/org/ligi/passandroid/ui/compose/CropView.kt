@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -92,19 +93,22 @@ internal fun CropPreview(
                 },
             ),
     ) {
-        Image(
-            bitmap = bitmap,
-            contentDescription = null,
-            contentScale = ContentScale.Fit,
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    scaleX = zoom
-                    scaleY = zoom
-                    translationX = translation.x
-                    translationY = translation.y
-                },
-        )
+        // The clip holds the zoomed image. The corner handles can still draw outside it.
+        Box(Modifier.fillMaxSize().clipToBounds()) {
+            Image(
+                bitmap = bitmap,
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = zoom
+                        scaleY = zoom
+                        translationX = translation.x
+                        translationY = translation.y
+                    },
+            )
+        }
         CropOverlay(
             cropRect = cropRect.map(translation, zoom, boxSize),
             boxSize = boxSize,
@@ -167,7 +171,7 @@ private fun CropOverlay(
     val dragStart = rememberUpdatedState(onCropDragStart)
     val drag = rememberUpdatedState(onCropDrag)
     val dragEnd = rememberUpdatedState(onCropDragEnd)
-    Canvas(Modifier.fillMaxSize().clipToBounds()) {
+    Canvas(Modifier.fillMaxSize()) {
         val dim = Color.Black.copy(alpha = 0.55f)
         drawDimRect(dim, left = 0f, top = 0f, right = size.width, bottom = cropRect.top)
         drawDimRect(dim, left = 0f, top = cropRect.bottom, right = size.width, bottom = size.height)
@@ -200,6 +204,7 @@ private fun CropOverlay(
                     IntOffset((x - radius).roundToInt(), (y - radius).roundToInt())
                 }
                 .size(44.dp)
+                .testTag("crop_corner_${corner.name}")
                 .pointerInput(corner) {
                     detectDragGestures(
                         onDragStart = { dragStart.value() },

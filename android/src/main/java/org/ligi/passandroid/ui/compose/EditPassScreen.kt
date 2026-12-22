@@ -62,13 +62,18 @@ import kotlinx.coroutines.withContext
 import org.ligi.passandroid.R
 import org.ligi.passandroid.functions.getHumanCategoryString
 import org.ligi.passandroid.imports.DocumentImportProcessor
+import org.ligi.passandroid.imports.ImportSource
+import org.ligi.passandroid.imports.NormalizedRect
 import org.ligi.passandroid.navigation.PassDateField
+import org.ligi.passandroid.repository.PassArtworkKind
 import org.ligi.passandroid.ui.state.EditPassAction
 import org.ligi.passandroid.ui.state.PassCodeDraft
 import org.ligi.passandroid.ui.state.PassDraft
 import org.ligi.passandroid.ui.state.PassUiModel
 import org.threeten.bp.format.DateTimeFormatter
 import org.threeten.bp.format.FormatStyle
+
+private val PhotoSources = setOf(ImportSource.IMAGE, ImportSource.CAMERA)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -85,6 +90,8 @@ fun EditPassScreen(pass: PassUiModel?, initialDateField: PassDateField? = null, 
             },
         )
     }
+    var cropKind by remember { mutableStateOf<PassArtworkKind?>(null) }
+    val showPhoto = pass?.importSource in PhotoSources && draft.hasImage(pass, PassArtworkKind.STRIP)
     var issue by remember { mutableStateOf<PassDraftIssue?>(null) }
     var editorMenuOpen by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -95,7 +102,7 @@ fun EditPassScreen(pass: PassUiModel?, initialDateField: PassDateField? = null, 
     fun currentDraft() = draft.copy(fields = fieldRows.map(FieldRow::field))
     fun open(part: EditorPart) {
         openPart = part
-        scope.launch { listState.animateScrollToItem(part.ordinal) }
+        scope.launch { listState.animateScrollToItem(part.ordinal + if (showPhoto) 1 else 0) }
     }
     // Any edit clears the shown error, so a stale message never points at fixed content.
     LaunchedEffect(draft, fieldRows) { issue = null }
@@ -171,6 +178,9 @@ fun EditPassScreen(pass: PassUiModel?, initialDateField: PassDateField? = null, 
                     contentPadding = PaddingValues(16.dp, 12.dp, 16.dp, 40.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    if (showPhoto) {
+                        item(key = "photo") { PhotoCard(pass, draft) { cropKind = PassArtworkKind.STRIP } }
+                    }
                     EditorPart.entries.forEach { part ->
                         item(key = part.name) {
                             EditorSection(
@@ -192,7 +202,7 @@ fun EditPassScreen(pass: PassUiModel?, initialDateField: PassDateField? = null, 
                                         },
                                     )
                                     EditorPart.PLACES -> PlacesEditor(draft.locations) { draft = draft.copy(locations = it) }
-                                    EditorPart.IMAGES -> ImagesEditor(pass, draft) { draft = it }
+                                    EditorPart.IMAGES -> ImagesEditor(pass, draft, { cropKind = it }) { draft = it }
                                     EditorPart.NOTE -> NoteEditor(draft.notes) { draft = draft.copy(notes = it) }
                                 }
                             }
@@ -204,6 +214,17 @@ fun EditPassScreen(pass: PassUiModel?, initialDateField: PassDateField? = null, 
                         }
                     }
                 }
+    }
+    cropKind?.let { kind ->
+        CropDialog(
+            image = rememberSourceImage(pass, draft, kind),
+            crop = draft.artworkCrops[kind] ?: NormalizedRect.Full,
+            onDone = {
+                draft = draft.withCrop(kind, it)
+                cropKind = null
+            },
+            onCancel = { cropKind = null },
+        )
     }
 }
 

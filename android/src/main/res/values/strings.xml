@@ -376,6 +376,11 @@
     <string name="edit_pass_image_new">New image selected</string>
     <string name="edit_pass_image_none">No image</string>
     <string name="edit_pass_add_image">Add</string>
+    <string name="edit_pass_crop_image">Crop image</string>
+    <string name="edit_pass_crop_named_image">Crop %1$s image</string>
+    <string name="edit_pass_crop_cancel">Cancel</string>
+    <string name="edit_pass_crop_reset">Reset</string>
+    <string name="edit_pass_crop_done">Done</string>
     <string name="edit_pass_remove_image">Remove %1$s</string>
     <string name="edit_pass_summary_no_date">No date</string>
     <string name="edit_pass_summary_fields">%1$d on the ticket · %2$d on the back</string>

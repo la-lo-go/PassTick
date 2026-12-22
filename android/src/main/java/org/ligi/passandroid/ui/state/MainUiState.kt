@@ -222,6 +222,8 @@ data class PassDraft(
     val codes: List<PassCodeDraft> = emptyList(),
     val artworkUpdates: List<PassArtworkDraft> = emptyList(),
     val artworkRemovals: Set<PassArtworkKind> = emptySet(),
+    /** Crop per image, relative to the selected image or else the stored image. */
+    val artworkCrops: Map<PassArtworkKind, NormalizedRect> = emptyMap(),
     val calendarStart: String = "",
     val calendarEnd: String = "",
     val locations: List<PassLocationDraft> = emptyList(),
