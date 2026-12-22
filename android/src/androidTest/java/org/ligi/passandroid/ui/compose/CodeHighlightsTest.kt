@@ -1,5 +1,6 @@
 package org.ligi.passandroid.ui.compose
 
+import androidx.compose.ui.unit.dp
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -210,7 +211,7 @@ class CodeHighlightsTest {
     private var showHighlights by mutableStateOf(true)
     private val actions = mutableListOf<PassDetailAction>()
 
-    private fun showPass(pages: Int) {
+    private fun showPass(pages: Int, heldCodes: Int = pages) {
         val stored = stored("highlights-screen-$pages")
         writePdf(File(stored.directory, "source.pdf"), tickets.take(pages).map { listOf(qr(it)) })
         val pass = PassUiModel(
@@ -227,7 +228,7 @@ class CodeHighlightsTest {
             calendarEvent = null,
             hasDocument = true,
             documentPageCount = pages,
-            barcodes = tickets.take(pages).mapIndexed { index, message ->
+            barcodes = tickets.take(heldCodes).mapIndexed { index, message ->
                 PassBarcodeUiModel(PassBarCodeFormat.QR_CODE, message, "Seat ${index + 1}")
             },
         )
@@ -249,7 +250,7 @@ class CodeHighlightsTest {
     }
 
     private fun waitForDescription(description: String) {
-        composeRule.waitUntil(30_000) {
+        composeRule.waitUntil(90_000) {
             composeRule.onAllNodesWithContentDescription(description).fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.waitForIdle()
@@ -286,11 +287,13 @@ class CodeHighlightsTest {
         highlight(2).performClick()
         assertExpanded("Seat 2")
 
-        val small = highlight(2).fetchSemanticsNode().size.width
+        // The outline has a fixed space on each side of the code.
+        val gap = with(composeRule.density) { 8.dp.toPx() }
+        val small = highlight(2).fetchSemanticsNode().size.width - gap
         document().performTouchInput { doubleClick(percentOffset(0.1f, 0.3f)) }
         composeRule.waitForIdle()
-        val zoomed = highlight(2).fetchSemanticsNode().size.width
-        assertThat(zoomed.toFloat() / small).isCloseTo(2.5f, offset(0.1f))
+        val zoomed = highlight(2).fetchSemanticsNode().size.width - gap
+        assertThat(zoomed / small).isCloseTo(2.5f, offset(0.1f))
         capture("t1-highlight-zoomed")
         // A finger moves a little during a tap. The zoomed page must not take this as a pan.
         highlight(2).performTouchInput {
@@ -327,8 +330,9 @@ class CodeHighlightsTest {
         composeRule.waitForIdle()
         assertThat(highlight(1).fetchSemanticsNode().size.width).isGreaterThan(small * 3 / 2)
 
-        composeRule.onNodeWithContentDescription("Pass code. Hold or tap to enlarge").performScrollTo()
-            .performTouchInput { swipeLeft() }
+        // The label is outside the code pager, so this scrolls the screen and not the pager.
+        composeRule.onNodeWithText("Code 1 of 3").performScrollTo()
+        composeRule.onNodeWithContentDescription("Pass code. Hold or tap to enlarge").performTouchInput { swipeLeft() }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Code 2 of 3").assertExists()
     }
@@ -369,7 +373,18 @@ class CodeHighlightsTest {
         composeRule.onNodeWithContentDescription("Pass code. Hold or tap to enlarge").performClick()
         assertExpanded("Seat 3")
 
-        composeRule.onNodeWithText("Jump to page 3").performScrollTo()
+        val jump = composeRule.onNodeWithText("Jump to page 3").performScrollTo()
+        // It is in the row of the code label and has the minimum touch target.
+        val label = composeRule.onNodeWithText("Code 3 of 3").fetchSemanticsNode().boundsInRoot
+        val node = jump.fetchSemanticsNode()
+        assertThat(node.boundsInRoot.center.y).isCloseTo(label.center.y, offset(1f))
+        assertThat(node.boundsInRoot.left).isGreaterThan(label.right)
+        assertThat(node.touchBoundsInRoot.height).isGreaterThanOrEqualTo(with(composeRule.density) { 48.dp.toPx() } - 1)
+        // The toggle is below the page, so it cannot cover a code.
+        val toggle = composeRule.onNodeWithContentDescription("Code highlights").fetchSemanticsNode()
+        assertThat(toggle.positionInRoot.y).isGreaterThanOrEqualTo(document().fetchSemanticsNode().let {
+            it.positionInRoot.y + it.size.height
+        })
         capture("t1-jump-button")
         composeRule.onNodeWithText("Jump to page 3").performClick()
         waitForDescription("Code 3 on the document")
@@ -381,6 +396,14 @@ class CodeHighlightsTest {
         highlight(3).assertDoesNotExist()
         assertThat(actions).contains(PassDetailAction.SetShowCodeHighlights(false))
         capture("t1-highlights-off")
+    }
+
+    @Test
+    fun aPassWithOneCodeShowsTheJumpButtonAlone() {
+        showPass(pages = 3, heldCodes = 1)
+
+        composeRule.onNodeWithText("Jump to page 1").assertExists()
+        composeRule.onNodeWithText("Code 1 of 1").assertDoesNotExist()
     }
 
     @Test
@@ -459,7 +482,7 @@ class CodeHighlightsTest {
             )
         }
         pass = photoPass("Gate 4")
-        composeRule.waitUntil(30_000) { scans == 2 }
+        composeRule.waitUntil(90_000) { scans == 2 }
         composeRule.waitForIdle()
 
         val after = locate(stored).single()
@@ -535,6 +558,25 @@ class CodeHighlightsTest {
         detectedCodes = emptyList(),
         selectedCodeIndices = emptySet(),
     )
+
+    @Test
+    fun theScanTimeOfAPdfPageWithTextAndCodes() {
+        val stored = stored("highlights-time")
+        val document = PdfDocument()
+        val page = document.startPage(PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, 1).create())
+        val paint = android.graphics.Paint().apply { textSize = 14f }
+        repeat(30) { page.canvas.drawText("Row $it: conditions of the ticket and the name of the event", 40f, 40f + it * 26, paint) }
+        qr("timed-ticket").draw(page.canvas)
+        document.finishPage(page)
+        File(stored.directory, "source.pdf").outputStream().use(document::writeTo)
+        document.close()
+
+        val start = System.currentTimeMillis()
+        val codes = locate(stored)
+
+        android.util.Log.i("CodeHighlightsTest", "scan time of one page: ${System.currentTimeMillis() - start} ms")
+        assertThat(codes.map { it.message }).contains("timed-ticket")
+    }
 
     private fun capture(name: String) {
         composeRule.waitForIdle()

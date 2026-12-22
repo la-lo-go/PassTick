@@ -1,8 +1,10 @@
 package org.ligi.passandroid.ui.compose
 
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.layout.Column
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.BoxScope
@@ -83,6 +85,7 @@ internal data class DocumentHighlight(
 )
 
 private val MinTouchTarget = 48.dp
+private val HighlightGap = 4.dp
 private val HighlightShape = RoundedCornerShape(12.dp)
 
 private val DocumentMinHeight = 200.dp
@@ -101,34 +104,47 @@ internal fun DocumentViewer(
 ) {
     val artwork = remember(pass.id, pass.artwork) { pass.displayArtwork(listOf(PassArtworkKind.STRIP)) }
     val shown = if (showHighlights) highlights else emptyList()
-    val toggle: @Composable BoxScope.() -> Unit = {
-        if (highlights.isNotEmpty()) {
-            FilledTonalIconToggleButton(
-                checked = showHighlights,
-                onCheckedChange = onShowHighlightsChange,
-                modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
-            ) {
-                Icon(Icons.Default.QrCodeScanner, stringResource(R.string.pass_detail_code_highlights))
+    BoxWithConstraints(modifier) {
+        // The column has its own scope, so the width of the box is read here.
+        val frameWidth = maxWidth
+        Column {
+            when {
+                pass.hasDocument && pass.documentPageCount > 0 -> {
+                    val height = (frameWidth / PdfPageAspect).coerceIn(DocumentMinHeight, DocumentMaxHeight)
+                    DocumentFrame(Modifier.fillMaxWidth().height(height)) {
+                        PagedDocument(pass, documentPages, pagerState, shown, Modifier.fillMaxSize())
+                    }
+                }
+                pass.isDocumentPass && artwork != null -> {
+                    val aspect = remember(artwork.bytes) { imageAspect(artwork.bytes) }
+                    val height = (frameWidth / aspect).coerceIn(DocumentMinHeight, DocumentMaxHeight)
+                    DocumentFrame(Modifier.fillMaxWidth().height(height)) {
+                        ArtworkDocument(pass.id, artwork.bytes, shown, Modifier.fillMaxSize())
+                    }
+                }
+            }
+            if (highlights.isNotEmpty()) {
+                HighlightToggle(showHighlights, onShowHighlightsChange, Modifier.align(Alignment.End))
             }
         }
     }
-    BoxWithConstraints(modifier) {
-        when {
-            pass.hasDocument && pass.documentPageCount > 0 -> {
-                val height = (maxWidth / PdfPageAspect).coerceIn(DocumentMinHeight, DocumentMaxHeight)
-                DocumentFrame(Modifier.fillMaxWidth().height(height)) {
-                    PagedDocument(pass, documentPages, pagerState, shown, Modifier.fillMaxSize())
-                    toggle()
-                }
-            }
-            pass.isDocumentPass && artwork != null -> {
-                val aspect = remember(artwork.bytes) { imageAspect(artwork.bytes) }
-                val height = (maxWidth / aspect).coerceIn(DocumentMinHeight, DocumentMaxHeight)
-                DocumentFrame(Modifier.fillMaxWidth().height(height)) {
-                    ArtworkDocument(pass.id, artwork.bytes, shown, Modifier.fillMaxSize())
-                    toggle()
-                }
-            }
+}
+
+/** It is below the frame, so it does not cover a code. */
+@Composable
+private fun HighlightToggle(checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Modifier) {
+    // Without the minimum layout size the row stays low. The touch target keeps the minimum size.
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+        FilledTonalIconToggleButton(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = modifier.padding(top = 4.dp, end = 12.dp).size(32.dp),
+        ) {
+            Icon(
+                Icons.Default.QrCodeScanner,
+                stringResource(R.string.pass_detail_code_highlights),
+                Modifier.size(20.dp),
+            )
         }
     }
 }
@@ -286,7 +302,7 @@ private fun ZoomableImage(bitmap: ImageBitmap, highlights: List<DocumentHighligh
     }
 }
 
-/** The outline covers the code. The touch target around it has at least the minimum size. */
+/** The outline is a small space outside the code. The touch target has at least the minimum size. */
 @Composable
 private fun CodeHighlight(highlight: DocumentHighlight, rect: PixelRect) {
     val description = stringResource(R.string.pass_detail_highlighted_code, highlight.number)
@@ -295,8 +311,10 @@ private fun CodeHighlight(highlight: DocumentHighlight, rect: PixelRect) {
     val (codeWidth, codeHeight) = with(LocalDensity.current) {
         (rect.right - rect.left).toDp() to (rect.bottom - rect.top).toDp()
     }
-    val width = max(codeWidth, MinTouchTarget)
-    val height = max(codeHeight, MinTouchTarget)
+    val outlineWidth = codeWidth + HighlightGap * 2
+    val outlineHeight = codeHeight + HighlightGap * 2
+    val width = max(outlineWidth, MinTouchTarget)
+    val height = max(outlineHeight, MinTouchTarget)
     Box(
         Modifier
             .wrapContentSize(Alignment.TopStart, unbounded = true)
@@ -312,12 +330,7 @@ private fun CodeHighlight(highlight: DocumentHighlight, rect: PixelRect) {
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) {
-        Box(
-            Modifier
-                .size(codeWidth, codeHeight)
-                .background(color.copy(alpha = 0.16f), HighlightShape)
-                .border(2.dp, color, HighlightShape),
-        )
+        Box(Modifier.size(outlineWidth, outlineHeight).border(2.dp, color, HighlightShape))
     }
 }
 
