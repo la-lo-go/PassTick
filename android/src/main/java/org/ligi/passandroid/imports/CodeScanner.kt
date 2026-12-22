@@ -1,5 +1,6 @@
 package org.ligi.passandroid.imports
 
+import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
 import com.google.zxing.MultiFormatReader
@@ -85,6 +86,8 @@ internal object CodeScanner {
         DecodeHintType.POSSIBLE_FORMATS to PassBarCodeFormat.entries.map { it.zxingBarCodeFormat() },
     )
 
+    private val PDF_417_HINTS = DECODE_HINTS + (DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.PDF_417))
+
     /**
      * Each code of [image] with its place. A code that shows the same message at two places comes twice.
      * [tiles] also scans overlapping windows, which finds more codes and takes more time.
@@ -124,7 +127,9 @@ internal object CodeScanner {
         for (degrees in ROTATIONS) {
             checkCancelled()
             val turned = image.turned(degrees)
-            fun addFrom(source: LuminanceSource, pixels: () -> PixelImage) = decode(source).forEach { result ->
+            // The turns by 180 and 270 degrees read the other codes again. Only the PDF417 reader needs them.
+            val hints = if (degrees < 180) DECODE_HINTS else PDF_417_HINTS
+            fun addFrom(source: LuminanceSource, pixels: () -> PixelImage) = decode(source, hints).forEach { result ->
                 add(result, pixels) { CodeGeometry.unrotate(it, degrees, image.width, image.height) }
             }
             addFrom(turned.source(), { turned })
@@ -213,14 +218,14 @@ internal object CodeScanner {
     }
 
     /** A page can hold several barcodes; the multi reader finds all of them. */
-    private fun decode(source: LuminanceSource): List<Result> {
-        val reader = MultiFormatReader().apply { setHints(DECODE_HINTS) }
+    private fun decode(source: LuminanceSource, hints: Map<DecodeHintType, Any> = DECODE_HINTS): List<Result> {
+        val reader = MultiFormatReader().apply { setHints(hints) }
         return try {
             val binary = BinaryBitmap(HybridBinarizer(source))
             val multiple = GenericMultipleBarcodeReader(reader)
-                .decodeMultiple(binary, DECODE_HINTS)
+                .decodeMultiple(binary, hints)
                 .filter { passFormat(it) != null }
-            if (multiple.isNotEmpty()) multiple else listOf(reader.decode(binary, DECODE_HINTS))
+            if (multiple.isNotEmpty()) multiple else listOf(reader.decode(binary, hints))
         } catch (error: ReaderException) {
             emptyList()
         } catch (error: RuntimeException) {

@@ -21,14 +21,14 @@ class CodeScannerTest {
         val y: Int,
         width: Int,
         height: Int = width,
-        val turned: Boolean = false,
+        val turn: Int = 0,
     ) {
         private val matrix = MultiFormatWriter().encode(message, format, width, height, mapOf(EncodeHintType.MARGIN to 0))
         private val image = PixelImage(
             ByteArray(matrix.width * matrix.height) { if (matrix[it % matrix.width, it / matrix.width]) BLACK else WHITE },
             matrix.width,
             matrix.height,
-        ).turned(if (turned) 90 else 0)
+        ).turned(turn)
 
         fun draw(page: PixelImage) {
             for (row in 0 until image.height) {
@@ -54,8 +54,8 @@ class CodeScannerTest {
         return page
     }
 
-    private fun bar(message: String, x: Int, y: Int, width: Int = 320, turned: Boolean = false) =
-        Drawn(message, BarcodeFormat.CODE_128, x, y, width, 90, turned)
+    private fun bar(message: String, x: Int, y: Int, width: Int = 320, turn: Int = 0) =
+        Drawn(message, BarcodeFormat.CODE_128, x, y, width, 90, turn)
 
     private fun assertFinds(codes: List<LocatedCode>, page: PixelImage, vararg drawn: Drawn) {
         assertThat(codes.map { it.message }).containsExactlyInAnyOrder(*drawn.map { it.message }.toTypedArray())
@@ -91,7 +91,7 @@ class CodeScannerTest {
     )
 
     @Test
-    fun aTurnedBarCodeHasItsOwnRectangle() = assertScan(false, bar("TURNED-128", 150, 300, turned = true))
+    fun aTurnedBarCodeHasItsOwnRectangle() = assertScan(false, bar("TURNED-128", 150, 300, turn = 90))
 
     @Test
     fun anAztecCodeAwayFromTheCenterIsFound() {
@@ -129,7 +129,7 @@ class CodeScannerTest {
 
     @Test
     fun aTurnedPdf417CodeComesOnce() =
-        assertScan(true, Drawn("PDF417-TURNED", BarcodeFormat.PDF_417, 200, 300, 300, 100, turned = true))
+        assertScan(true, Drawn("PDF417-TURNED", BarcodeFormat.PDF_417, 200, 300, 300, 100, turn = 90))
 
     @Test
     fun theSameMessageAtTwoPlacesStaysTwoCodes() {
@@ -142,6 +142,33 @@ class CodeScannerTest {
 
         assertThat(codes).hasSize(2)
         assertThat(codes.map { it.bounds.top }.sorted()).satisfies({ tops -> assertThat(tops[1] - tops[0]).isGreaterThan(0.5f) })
+    }
+
+    @Test
+    fun eachFormatIsReadAtEachTurn() {
+        val messages = mapOf(
+            BarcodeFormat.QR_CODE to "ticket-1",
+            BarcodeFormat.AZTEC to "ticket-1",
+            BarcodeFormat.DATA_MATRIX to "ticket-1",
+            BarcodeFormat.PDF_417 to "ticket-1",
+            BarcodeFormat.CODE_128 to "ticket-1",
+            BarcodeFormat.CODE_39 to "TICKET1",
+            BarcodeFormat.CODE_93 to "TICKET1",
+            BarcodeFormat.CODABAR to "1234567",
+            BarcodeFormat.ITF to "12345678",
+            BarcodeFormat.EAN_8 to "96385074",
+            BarcodeFormat.EAN_13 to "5901234123457",
+            BarcodeFormat.UPC_A to "036000291452",
+        )
+        val missed = messages.flatMap { (format, message) ->
+            val square = format in setOf(BarcodeFormat.QR_CODE, BarcodeFormat.AZTEC, BarcodeFormat.DATA_MATRIX)
+            listOf(0, 90, 180, 270).filter { turn ->
+                val drawn = Drawn(message, format, 200, 300, 330, if (square) 330 else 110, turn)
+                CodeScanner.scan(page(drawn), 0, false).none { it.message.trim('A', 'B', 'C', 'D').contains(message) }
+            }.map { "$format at $it" }
+        }
+
+        assertThat(missed).isEmpty()
     }
 
     @Test
