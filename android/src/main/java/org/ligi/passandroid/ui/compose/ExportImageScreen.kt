@@ -98,6 +98,7 @@ import org.ligi.passandroid.R
 import org.ligi.passandroid.export.PartSelection
 import org.ligi.passandroid.export.PassExportRequest
 import org.ligi.passandroid.export.PassPart
+import org.ligi.passandroid.export.canExport
 import org.ligi.passandroid.imports.CodeScan
 import org.ligi.passandroid.export.exportId
 import org.ligi.passandroid.platform.PassImageExporter
@@ -133,13 +134,15 @@ fun ExportImageScreen(
     val template = settings.template
     // The ticket choice also lasts only for this export.
     var selection by rememberSaveable { mutableStateOf(PartSelection()) }
+    val loaded = pass?.let { rememberCodeScan(it, codeScan) } ?: LoadedScan(null, true)
     val request = PassExportRequest(
         template,
         settings.selectedOptions,
         codeOnTop,
         excludedFieldIds.toSet(),
-        pass?.parts(selection) ?: listOf(PassPart.Whole),
+        pass?.parts(selection, loaded.scan) ?: listOf(PassPart.Whole),
     )
+    val ready = canExport(request.parts, loaded.isLoaded)
     Scaffold(
         topBar = {
             TopAppBar(
@@ -152,7 +155,7 @@ fun ExportImageScreen(
             )
         },
         floatingActionButton = {
-            if (pass != null) ExportToolbar(request, isBusy, onAction)
+            if (pass != null) ExportToolbar(request, isBusy || !ready, onAction)
         },
     ) { padding ->
         if (pass == null) {
@@ -182,7 +185,7 @@ fun ExportImageScreen(
                         tickets = {
                             if (pass.offersParts) {
                                 SectionTitle(R.string.export_section_tickets)
-                                PartPicker(pass, rememberCodeScan(pass, codeScan).scan, selection) { selection = it }
+                                PartPicker(pass, loaded.scan, selection) { selection = it }
                             }
                         },
                         onExcludedFieldIds = { excludedFieldIds = it.toList() },

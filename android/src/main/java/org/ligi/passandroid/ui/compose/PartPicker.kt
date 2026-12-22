@@ -33,6 +33,7 @@ import org.ligi.passandroid.R
 import org.ligi.passandroid.export.PartScope
 import org.ligi.passandroid.export.PartSelection
 import org.ligi.passandroid.export.PassPart
+import org.ligi.passandroid.export.canExport
 import org.ligi.passandroid.export.pageFor
 import org.ligi.passandroid.export.partScopes
 import org.ligi.passandroid.imports.CodeScan
@@ -48,7 +49,13 @@ val PassUiModel.offersParts: Boolean get() = partScopes(displayableCodes().size,
 
 private fun PassUiModel.codeSnapshots() = displayableCodes().map { PassBarcodeSnapshot(it.format, it.message, it.alternativeText) }
 
-fun PassUiModel.parts(selection: PartSelection): List<PassPart> = selection.parts(codeSnapshots(), pageCount)
+/** True when the page or photo of a part with this code can be offered to the user. */
+private fun PassUiModel.offersPage(code: PassBarcodeSnapshot, scan: CodeScan?): Boolean =
+    isDocumentPass && scan?.pageFor(code) != null
+
+/** The parts of the choice. Without a [scan] no code part takes a page. */
+fun PassUiModel.parts(selection: PartSelection, scan: CodeScan?): List<PassPart> =
+    selection.parts(codeSnapshots(), pageCount) { offersPage(it, scan) }
 
 /** The code scan of an imported document. It is loading until [isLoaded]. */
 internal data class LoadedScan(val scan: CodeScan?, val isLoaded: Boolean)
@@ -89,7 +96,7 @@ internal fun PartPicker(pass: PassUiModel, scan: CodeScan?, selection: PartSelec
             PartScope.SEPARATE -> codes.takeUnless { selection.splitsByPage(codes.size, pass.pageCount) }.orEmpty()
             else -> emptyList()
         }
-        if (pass.isDocumentPass && offered.any { scan?.pageFor(it) != null }) {
+        if (offered.any { pass.offersPage(it, scan) }) {
             IncludePageSwitch(pass.hasDocument, selection.includePage) { onSelect(selection.copy(includePage = it)) }
         }
     }
@@ -156,6 +163,7 @@ internal fun PartSheet(
 ) {
     var selection by rememberSaveable { mutableStateOf(PartSelection()) }
     val loaded = rememberCodeScan(pass, codeScan)
+    val parts = pass.parts(selection, loaded.scan)
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(start = 24.dp, end = 24.dp, bottom = 16.dp),
@@ -172,8 +180,8 @@ internal fun PartSheet(
             }
             // The page switch must be visible before the files leave the app.
             Button(
-                onClick = { onConfirm(pass.parts(selection)) },
-                enabled = loaded.isLoaded || selection.scope == PartScope.WHOLE,
+                onClick = { onConfirm(parts) },
+                enabled = canExport(parts, loaded.isLoaded),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(stringResource(if (saves) R.string.pass_detail_save_pass_file else R.string.pass_detail_share_pass))

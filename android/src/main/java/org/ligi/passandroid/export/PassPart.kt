@@ -34,8 +34,11 @@ data class PartSelection(
     /** True when separate files follow the pages and not the codes. */
     fun splitsByPage(codeCount: Int, pageCount: Int): Boolean = pageCount > 1 && (separateByPage || codeCount <= 1)
 
-    fun parts(codes: List<PassBarcodeSnapshot>, pageCount: Int): List<PassPart> {
-        fun codePart(index: Int) = codes[index].let { PassPart.Code(index, checkNotNull(it.format), it.message.orEmpty(), includePage) }
+    /** [offersPage] is true for a code whose page switch the user can see. No other code part takes a page. */
+    fun parts(codes: List<PassBarcodeSnapshot>, pageCount: Int, offersPage: (PassBarcodeSnapshot) -> Boolean): List<PassPart> {
+        fun codePart(index: Int) = codes[index].let {
+            PassPart.Code(index, checkNotNull(it.format), it.message.orEmpty(), includePage && offersPage(it))
+        }
         return when (scope.takeIf { it in partScopes(codes.size, pageCount) }) {
             PartScope.CODE -> listOf(codePart(code.coerceIn(codes.indices)))
             PartScope.PAGE -> listOf(PassPart.Page(page.coerceIn(0, pageCount - 1)))
@@ -59,6 +62,9 @@ fun partScopes(codeCount: Int, pageCount: Int): List<PartScope> {
         PartScope.SEPARATE,
     )
 }
+
+/** A code part must not leave before the scan, and so the page switch, is there. */
+fun canExport(parts: List<PassPart>, scanLoaded: Boolean): Boolean = scanLoaded || parts.none { it is PassPart.Code }
 
 /** The codes of a part, and the document page that the part can show. */
 internal data class PartPlan(val codes: List<PassBarcodeSnapshot>, val page: Int?)
