@@ -5,8 +5,11 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
@@ -14,12 +17,14 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import org.ligi.passandroid.R
 import org.ligi.passandroid.Tracker
+import org.ligi.passandroid.imports.CodeLocationCache
 import org.ligi.passandroid.functions.fromURI
 import org.ligi.passandroid.functions.APP
 import org.ligi.passandroid.imports.DocumentImportProcessor
 import org.ligi.passandroid.imports.ImportDraft
 import org.ligi.passandroid.imports.ImportEdits
 import org.ligi.passandroid.imports.ImportSource
+import org.ligi.passandroid.imports.LocatedCode
 import org.ligi.passandroid.imports.NormalizedRect
 import org.ligi.passandroid.model.PassStore
 import org.ligi.passandroid.model.PassBitmapDefinitions
@@ -57,6 +62,7 @@ private const val CLASSIFIER_STATE_ARCHIVE_NAME = "classifier_state.json"
 private const val IMPORT_CACHE_DIR = "import"
 private const val ARCHIVE_RESTORE_CACHE_DIR = "restore"
 private const val PAGE_ZERO_FILE_NAME = "page0.png"
+private const val CODE_LOCATION_CACHE_DIR = "code-locations"
 internal const val THUMBNAIL_MAX_DIMENSION = 384
 private val STRIP_ARTWORK_FILE_NAMES = listOf(
     PassBitmapDefinitions.BITMAP_STRIP + org.ligi.passandroid.model.pass.PassImpl.FILETYPE_IMAGES,
@@ -156,6 +162,12 @@ interface PassRepository {
     suspend fun discardDocumentImport(draftId: String)
 
     suspend fun renderDocumentPage(id: String, pageIndex: Int, targetWidthPx: Int): Result<ByteArray>
+
+    /**
+     * Every code in the document of the pass, also codes that the pass does not hold, once for each page that
+     * shows it. A pass without a document gives the codes of its strip image.
+     */
+    suspend fun locateCodes(id: String): Result<List<LocatedCode>>
 
     suspend fun create(update: PassUpdate): PassSnapshot
 
@@ -405,6 +417,54 @@ class FilePassRepository(
             }
         }
 
+    override suspend fun locateCodes(id: String): Result<List<LocatedCode>> = withContext(ioDispatcher) {
+        try {
+            Result.success(cachedCodes(id))
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+    }
+
+    private suspend fun cachedCodes(id: String): List<LocatedCode> {
+        val directory = passStore.getPathForID(id)
+        val pdf = File(directory, DOCUMENT_FILE_NAME).takeIf(File::isFile)
+        val source = pdf ?: bestArtworkFile(directory, PassArtworkKind.STRIP) ?: return emptyList()
+        val sourceKey = "${source.name}:${source.length()}:${source.lastModified()}"
+        val cache = codeLocationCacheFile(id)
+        CodeLocationCache.read(cache, sourceKey)?.let { return it }
+        val codes = if (pdf != null) locatePdfCodes(pdf) else locateImageCodes(source)
+        CodeLocationCache.write(cache, sourceKey, codes)
+        return codes
+    }
+
+    // The page sizes and the page limit match the import, so the scan finds the codes of the pass again.
+    private suspend fun locatePdfCodes(pdf: File): List<LocatedCode> {
+        val pageCount = minOf(DocumentImportProcessor.pdfPageCount(pdf), DocumentImportProcessor.MAX_DETECTION_PAGES)
+        return (0 until pageCount).flatMap { index ->
+            currentCoroutineContext().ensureActive()
+            val width = if (index == 0) DocumentImportProcessor.MAX_DIMENSION else DocumentImportProcessor.DETECTION_WIDTH_PX
+            val page = DocumentImportProcessor.renderPdfPage(pdf, index, width) ?: return@flatMap emptyList()
+            try {
+                DocumentImportProcessor.locateCodes(page, index)
+            } finally {
+                page.recycle()
+            }
+        }
+    }
+
+    private fun locateImageCodes(file: File): List<LocatedCode> {
+        val image = DocumentImportProcessor.decodeNormalizedBitmap(file) ?: error("Cannot read the pass image")
+        return try {
+            DocumentImportProcessor.locateCodes(image, 0)
+        } finally {
+            image.recycle()
+        }
+    }
+
+    private fun codeLocationCacheFile(id: String) = File(File(context.cacheDir, CODE_LOCATION_CACHE_DIR), "$id.json")
+
     private fun stagingDirectory(draftId: String) = File(File(context.cacheDir, IMPORT_CACHE_DIR), draftId)
 
     override suspend fun create(update: PassUpdate): PassSnapshot = withContext(ioDispatcher) {
@@ -653,6 +713,7 @@ class FilePassRepository(
                 protectionStore.remove(id)
                 favoriteStore.remove(id)
                 metadataStore.remove(id)
+                codeLocationCacheFile(id).delete()
             }
         }
     }

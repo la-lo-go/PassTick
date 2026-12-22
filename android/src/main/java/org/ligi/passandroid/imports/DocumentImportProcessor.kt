@@ -18,6 +18,7 @@ import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
 import com.google.zxing.MultiFormatReader
 import com.google.zxing.ReaderException
+import com.google.zxing.Result
 import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.multi.GenericMultipleBarcodeReader
@@ -165,10 +166,14 @@ object DocumentImportProcessor {
         return saturation >= 32 && luminance in 0.12..0.85
     }
 
-    fun detectCodes(bitmap: Bitmap): List<DetectedCode> = runCatching {
-        val found = LinkedHashMap<Pair<PassBarCodeFormat, String>, DetectedCode>()
+    fun detectCodes(bitmap: Bitmap): List<DetectedCode> =
+        locateCodes(bitmap, 0).map { DetectedCode(it.format, it.message) }
+
+    /** Each different code of [bitmap] once, with its place. */
+    fun locateCodes(bitmap: Bitmap, pageIndex: Int): List<LocatedCode> = runCatching {
+        val found = LinkedHashMap<Pair<PassBarCodeFormat, String>, LocatedCode>()
         for (degrees in ROTATIONS) {
-            decodeAtRotation(bitmap, degrees, found)
+            decodeAtRotation(bitmap, degrees, pageIndex, found)
         }
         found.values.toList()
     }.getOrElse { emptyList() }
@@ -176,13 +181,45 @@ object DocumentImportProcessor {
     private fun decodeAtRotation(
         bitmap: Bitmap,
         degrees: Int,
-        found: MutableMap<Pair<PassBarCodeFormat, String>, DetectedCode>,
+        pageIndex: Int,
+        found: MutableMap<Pair<PassBarCodeFormat, String>, LocatedCode>,
     ) {
         val candidate = if (degrees == 0) bitmap else rotate(bitmap, degrees)
         try {
-            collectCodes(candidate, found)
+            val width = candidate.width
+            val height = candidate.height
+            val pixels = IntArray(width * height)
+            candidate.getPixels(pixels, 0, width, 0, 0, width, height)
+            for (variant in listOf(pixels, invertPixels(pixels))) {
+                decodePixels(width, height, variant).forEach { result ->
+                    val format = passFormat(result) ?: return@forEach
+                    found.getOrPut(format to result.text) {
+                        val rect = codeRect(format, result, variant, width, height)
+                        val upright = CodeGeometry.unrotate(rect, degrees, bitmap.width, bitmap.height)
+                        val bounds = CodeGeometry.normalize(upright, bitmap.width, bitmap.height)
+                        LocatedCode(format, result.text, pageIndex, bounds)
+                    }
+                }
+            }
         } finally {
             if (candidate !== bitmap) candidate.recycle()
+        }
+    }
+
+    private fun codeRect(format: PassBarCodeFormat, result: Result, pixels: IntArray, width: Int, height: Int): PixelRect {
+        // PDF417 leaves the points of an unreadable guard empty.
+        val points = result.resultPoints.filterNotNull().map { it.x to it.y }
+        return when {
+            points.isEmpty() -> PixelRect(0f, 0f, width.toFloat(), height.toFloat())
+            format.isQuadratic() || format == PassBarCodeFormat.PDF_417 -> CodeGeometry.cornerRect(format, points)
+            else -> CodeGeometry.barRect(
+                pixels,
+                width,
+                height,
+                points.minOf { it.first },
+                points.maxOf { it.first },
+                points.first().second,
+            )
         }
     }
 
@@ -266,27 +303,16 @@ object DocumentImportProcessor {
         return bitmap
     }
 
-    private fun collectCodes(bitmap: Bitmap, found: MutableMap<Pair<PassBarCodeFormat, String>, DetectedCode>) {
-        val pixels = IntArray(bitmap.width * bitmap.height)
-        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-        decodePixels(bitmap.width, bitmap.height, pixels).forEach { addCode(it, found) }
-        decodePixels(bitmap.width, bitmap.height, invertPixels(pixels)).forEach { addCode(it, found) }
-    }
-
-    private fun addCode(code: DetectedCode?, found: MutableMap<Pair<PassBarCodeFormat, String>, DetectedCode>) {
-        if (code != null) found.putIfAbsent(code.format to code.message, code)
-    }
-
     /** A page can hold several barcodes; the multi reader finds all of them. */
-    private fun decodePixels(width: Int, height: Int, pixels: IntArray): List<DetectedCode> {
+    private fun decodePixels(width: Int, height: Int, pixels: IntArray): List<Result> {
         val reader = MultiFormatReader().apply { setHints(DECODE_HINTS) }
         return try {
             val source = RGBLuminanceSource(width, height, pixels)
             val binary = BinaryBitmap(HybridBinarizer(source))
             val multiple = GenericMultipleBarcodeReader(reader)
                 .decodeMultiple(binary)
-                .mapNotNull(::toDetectedCode)
-            if (multiple.isNotEmpty()) multiple else listOfNotNull(toDetectedCode(reader.decode(binary)))
+                .filter { passFormat(it) != null }
+            if (multiple.isNotEmpty()) multiple else listOf(reader.decode(binary))
         } catch (error: ReaderException) {
             emptyList()
         } catch (error: RuntimeException) {
@@ -296,9 +322,8 @@ object DocumentImportProcessor {
         }
     }
 
-    private fun toDetectedCode(result: com.google.zxing.Result): DetectedCode? = runCatching {
-        DetectedCode(PassBarCodeFormat.valueOf(result.barcodeFormat.name), result.text)
-    }.getOrNull()
+    private fun passFormat(result: Result): PassBarCodeFormat? =
+        PassBarCodeFormat.entries.firstOrNull { it.name == result.barcodeFormat.name }
 
     private fun invertPixels(pixels: IntArray): IntArray = IntArray(pixels.size) { index ->
         val pixel = pixels[index]
