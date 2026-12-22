@@ -156,6 +156,23 @@ class PassPartTest {
     }
 
     @Test
+    fun aTextOfTheOwnCodeDoesNotCount() {
+        assertThat(isFreeOf("Adult 1", other("x-9", "Adult"), own = other("x-1", "Adult"))).isTrue()
+        assertThat(isFreeOf("TICKET-10", other("TICKET-1"), own = other("TICKET-10"))).isTrue()
+        assertThat(isFreeOf("TICKET-10 and TICKET-1", other("TICKET-1"), own = other("TICKET-10"))).isFalse()
+        assertThat(isFreeOf("ABC123", other("ABC123"), own = other("x", "1"))).isFalse()
+    }
+
+    @Test
+    fun aShortTextCountsOnlyAsAFullWord() {
+        assertThat(isFreeOf("Gate 12, row 21", other("x-9", "1"))).isTrue()
+        assertThat(isFreeOf("Price Adults", other("x-9", "Ad"))).isTrue()
+        assertThat(isFreeOf("Seat: 1.", other("x-9", "1"))).isFalse()
+        assertThat(isFreeOf("Seat A-1", other("x-9", "A-1"))).isFalse()
+        assertThat(isFreeOf("TICKET-10", other("x-9", "10"), own = other("TICKET-10"))).isTrue()
+    }
+
+    @Test
     fun aFileNameDoesNotTellAnotherCode() {
         assertThat(namingDescription("Concert two", codes, part(0))).isEmpty()
         assertThat(namingDescription("Concert two", codes, part(1))).isEqualTo("Concert two")

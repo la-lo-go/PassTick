@@ -102,14 +102,32 @@ fun CodeScan.pageFor(code: PassBarcodeSnapshot): Int? = codes
 
 private fun LocatedCode.isSame(code: PassBarcodeSnapshot) = format == code.format && message == code.message
 
+private const val SHORT_TEXT_LENGTH = 3
+
 /**
  * True when [text] holds no message and no alternative text of a code in [outside]. Spaces, punctuation and letter
- * case do not matter.
+ * case do not matter. A text that the codes of the part ([own]) also have does not count.
  */
-fun isFreeOf(text: String, outside: List<PassBarcodeSnapshot>): Boolean = outside.texts().none { other ->
-    val wanted = other.normalized()
-    if (wanted.isEmpty()) other in text else wanted in text.normalized()
+fun isFreeOf(text: String, outside: List<PassBarcodeSnapshot>, own: List<PassBarcodeSnapshot> = emptyList()): Boolean {
+    val mine = own.texts().map { it.normalized() }.filter(String::isNotEmpty)
+    return outside.texts().none { other ->
+        val wanted = other.normalized()
+        when {
+            wanted.isEmpty() -> other in text && own.texts().none { other == it }
+            wanted in mine -> false
+            // A short text is in many words, so it counts only as a full word.
+            wanted.length <= SHORT_TEXT_LENGTH -> wanted in text.words(without = mine)
+            // A longer own text can hold the other one, for example TICKET-10 and TICKET-1.
+            else -> wanted in mine.filter { it.length > wanted.length }
+                .fold(text.normalized()) { rest, longer -> rest.replace(longer, " ") }
+        }
+    }
 }
+
+/** The words between spaces and their runs of letters and digits. */
+private fun String.words(without: List<String>): List<String> = split(Regex("\\s+"))
+    .filterNot { it.normalized() in without }
+    .flatMap { listOf(it.normalized()) + it.lowercase().split(Regex("[^\\p{L}\\p{N}]+")) }
 
 private fun List<PassBarcodeSnapshot>.texts() =
     flatMap { listOfNotNull(it.message, it.alternativeText) }.filter(String::isNotBlank)
@@ -119,8 +137,8 @@ private fun String.normalized() = filter(Char::isLetterOrDigit).lowercase()
 /** The description as a part of the file name of [part]. [codes] are the codes of the whole pass. */
 fun namingDescription(description: String, codes: List<PassBarcodeSnapshot>, part: PassPart): String {
     if (part == PassPart.Whole) return description
-    val outside = codes.filterNot { part is PassPart.Code && it.format == part.format && it.message == part.message }
-    return description.takeIf { isFreeOf(it, outside) }.orEmpty()
+    val (own, outside) = codes.partition { part is PassPart.Code && it.format == part.format && it.message == part.message }
+    return description.takeIf { isFreeOf(it, outside, own) }.orEmpty()
 }
 
 /** The pass name as a part of a file name. */

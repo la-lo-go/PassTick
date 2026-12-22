@@ -73,7 +73,7 @@ internal fun partContent(source: PassSnapshot, plan: PartPlan, page: PartPage?, 
     }.orEmpty()
     val first = plan.codes.firstOrNull()
     val outside = source.barcodes.filterNot { it in plan.codes }
-    fun isSafe(text: String) = isFreeOf(text, outside)
+    fun isSafe(text: String) = isFreeOf(text, outside, plan.codes)
     val pass = source.copy(
         id = UUID.randomUUID().toString(),
         barcodeFormat = first?.format,
