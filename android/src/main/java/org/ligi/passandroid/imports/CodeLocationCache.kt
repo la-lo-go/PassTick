@@ -14,8 +14,8 @@ internal object CodeLocationCache {
     /**
      * The stored pages of [sourceKey], then a scan of the pages that are left. [onPage] gets the stored pages
      * first and then the scan after each new page. A page fails if [scanPage] returns null or throws, also
-     * without memory. A failed page is not scanned, so the next call tries it again. The scan stops without the
-     * last page if [isCurrent] is false, because the pass or its source changed.
+     * without memory. A failed page is not scanned, so the next call tries it again. The scan throws if
+     * [isCurrent] is false after a page, because the pages are then of an old source or a deleted pass.
      */
     suspend fun load(
         file: File,
@@ -29,8 +29,9 @@ internal object CodeLocationCache {
         onPage(scan)
         for (page in 0 until minOf(pageCount, DocumentImportProcessor.MAX_DETECTION_PAGES)) {
             if (page in scan.scannedPages) continue
-            val codes = codesOrNull(page, scanPage) ?: continue
-            if (!isCurrent()) break
+            val codes = codesOrNull(page, scanPage)
+            check(isCurrent()) { "The pass source changed during the scan" }
+            if (codes == null) continue
             scan = CodeScan((scan.codes + codes).sortedBy { it.pageIndex }, scan.scannedPages + page)
             write(file, sourceKey, scan)
             onPage(scan)

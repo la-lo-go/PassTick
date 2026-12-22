@@ -12,7 +12,7 @@ import java.io.File
 /**
  * Failures covered: lost data, stale source, damaged file, unknown format, missing file and directory, a failed
  * page that looks empty or counts as scanned, pages above the limit, an entry for a deleted pass, pages that
- * arrive only at the end, finished pages that are lost when the scan stops.
+ * arrive only at the end, finished pages that are lost when the scan stops, a result for an old source.
  */
 class CodeLocationCacheTest {
 
@@ -79,28 +79,33 @@ class CodeLocationCacheTest {
     }
 
     @Test
-    fun aChangedSourceStopsTheScan() {
-        val file = File(folder.root, "entry.json")
-        var current = true
-        val scanned = mutableListOf<Int>()
+    fun aChangedSourceFailsTheScan() {
+        listOf<(Int) -> List<LocatedCode>?>({ page(it) }, { null }).forEachIndexed { index, lastPage ->
+            val file = File(folder.root, "entry$index.json")
+            var current = true
+            val scanned = mutableListOf<Int>()
 
-        val scan = load(file, 3, current = { current }) {
-            scanned += it
-            current = it == 0
-            page(it)
+            val scan = runCatching {
+                load(file, 3, current = { current }) {
+                    scanned += it
+                    current = it == 0
+                    if (it == 0) page(it) else lastPage(it)
+                }
+            }
+
+            assertThat(scan.exceptionOrNull()).isInstanceOf(IllegalStateException::class.java)
+            assertThat(scanned).containsExactly(0, 1)
+            assertThat(CodeLocationCache.read(file, "key")?.scannedPages).containsExactly(0)
         }
-
-        assertThat(scanned).containsExactly(0, 1)
-        assertThat(scan.scannedPages).containsExactly(0)
-        assertThat(CodeLocationCache.read(file, "key")?.scannedPages).containsExactly(0)
     }
 
     @Test
     fun aDeletedPassGetsNoEntry() {
         val file = File(folder.root, "entry.json")
 
-        load(file, 1, current = { false }) { emptyList() }
+        val scan = runCatching { load(file, 1, current = { false }) { emptyList() } }
 
+        assertThat(scan.isFailure).isTrue()
         assertThat(file).doesNotExist()
     }
 

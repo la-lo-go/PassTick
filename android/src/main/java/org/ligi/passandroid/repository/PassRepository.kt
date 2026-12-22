@@ -175,7 +175,8 @@ interface PassRepository {
 
     /**
      * The scan of [locateCodes] while it grows: first the stored pages, then once after each new page. The scan
-     * stops with its collector, and the next one continues with the pages that are left.
+     * stops with its collector, and the next one continues with the pages that are left. The flow fails if the
+     * source of the pass changes during the scan.
      */
     fun codeScans(id: String): Flow<CodeScan>
 
