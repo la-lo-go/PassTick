@@ -12,9 +12,11 @@ import com.google.zxing.Result
 import com.google.zxing.ResultMetadataType
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.multi.GenericMultipleBarcodeReader
+import com.google.zxing.oned.MultiFormatOneDReader
 import com.google.zxing.pdf417.PDF417Reader
 import org.ligi.passandroid.model.pass.PassBarCodeFormat
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.roundToInt
 
 /** The dynamic range below which ZXing sees a block as one tone. */
 private const val MIN_CONTRAST = 24
@@ -81,6 +83,10 @@ internal class PixelImage(val pixels: ByteArray, val width: Int, val height: Int
     fun inverted() = PixelImage(ByteArray(pixels.size) { (255 - pixels[it]).toByte() }, width, height)
 
     fun source(): LuminanceSource = PlanarYUVLuminanceSource(pixels, width, height, 0, 0, width, height, false)
+
+    /** The pixels of row [y] from [left] until [right]. */
+    fun row(y: Int, left: Int, right: Int): LuminanceSource =
+        PlanarYUVLuminanceSource(pixels, width, height, left, y, right - left, 1, false)
 }
 
 /** Finds the barcodes of an image and their places. */
@@ -88,6 +94,12 @@ internal object CodeScanner {
 
     private const val MAX_WINDOW_SCAN_WIDTH = 1100
     private val ROTATIONS = intArrayOf(0, 90, 180, 270)
+
+    /** The distances from the decoded row to the rows that can confirm it, as parts of the code width. */
+    private val CONFIRMING_ROWS = listOf(0.02f, 0.04f, 0.06f, 0.08f).flatMap { listOf(-it, it) }
+
+    /** The part of the code width on each side of a confirming row. UPC-E codes are lost with 0.15. */
+    private const val CONFIRMING_MARGIN = 0.25f
     private val DECODE_HINTS: Map<DecodeHintType, Any> = mapOf(
         DecodeHintType.TRY_HARDER to true,
         DecodeHintType.POSSIBLE_FORMATS to PassBarCodeFormat.entries.map { it.zxingBarCodeFormat() },
@@ -107,10 +119,12 @@ internal object CodeScanner {
         beforeRead: () -> Unit = {},
         checkCancelled: () -> Unit = {},
     ): List<LocatedCode> {
+        val reads = Reads(beforeRead)
         val found = mutableListOf<LocatedCode>()
         val unplaced = mutableListOf<LocatedCode>()
         fun add(result: Result, scanned: () -> PixelImage, place: ((PixelRect) -> PixelRect)?) {
             val format = passFormat(result) ?: return
+            if (format.isOneDimensional() && !isConfirmed(result, scanned(), reads)) return
             if (place == null) {
                 unplaced += LocatedCode(format, result.text, pageIndex, NormalizedRect.Full)
                 return
@@ -121,7 +135,6 @@ internal object CodeScanner {
                 found += LocatedCode(format, result.text, pageIndex, bounds)
             }
         }
-        val reads = Reads(beforeRead)
         scanTurns(image, reads, checkCancelled, ::add)
         if (tiles) scanWindows(image, reads, checkCancelled, ::add)
         reads.failure?.takeIf { tiles }?.let { throw it }
@@ -132,9 +145,22 @@ internal object CodeScanner {
     /** A PDF417 code can show bars that a reader of one-dimensional codes takes for a code. */
     fun withoutBarsInPdf417(codes: List<LocatedCode>): List<LocatedCode> {
         val pdf417 = codes.filter { it.format == PassBarCodeFormat.PDF_417 }
-        return codes.filterNot { code ->
-            val oneDimensional = !code.format.isQuadratic() && code.format != PassBarCodeFormat.PDF_417
-            oneDimensional && pdf417.any { it.bounds.contains(code.bounds) }
+        return codes.filterNot { code -> code.format.isOneDimensional() && pdf417.any { it.bounds.contains(code.bounds) } }
+    }
+
+    /**
+     * True if a second row shows the same code. Text can look like a one-dimensional code in one row, but the bars
+     * of a real code are equal in each row. A result without a known row stays.
+     */
+    private fun isConfirmed(result: Result, image: PixelImage, reads: Reads): Boolean {
+        val line = result.pointBounds() ?: return true
+        val width = line.right - line.left
+        val left = (line.left - width * CONFIRMING_MARGIN).toInt().coerceAtLeast(0)
+        val right = (line.right + width * CONFIRMING_MARGIN).toInt().coerceAtMost(image.width)
+        return CONFIRMING_ROWS.any { distance ->
+            val row = (line.top + width * distance).roundToInt()
+            val other = if (row in 0 until image.height) reads.bars(image.row(row, left, right)) else null
+            other?.barcodeFormat == result.barcodeFormat && other?.text == result.text
         }
     }
 
@@ -238,9 +264,17 @@ internal object CodeScanner {
     private fun NormalizedRect.contains(other: NormalizedRect) =
         other.left >= left && other.top >= top && other.right <= right && other.bottom <= bottom
 
+    private fun PassBarCodeFormat.isOneDimensional() = !isQuadratic() && this != PassBarCodeFormat.PDF_417
+
+    /** PDF417 leaves the points of an unreadable guard empty. */
+    private fun Result.points() = resultPoints.filterNotNull().map { it.x to it.y }
+
+    private fun Result.pointBounds(): PixelRect? = points().takeIf { it.isNotEmpty() }?.let { points ->
+        PixelRect(points.minOf { it.first }, points.minOf { it.second }, points.maxOf { it.first }, points.maxOf { it.second })
+    }
+
     private fun codeRect(format: PassBarCodeFormat, result: Result, image: () -> PixelImage): PixelRect {
-        // PDF417 leaves the points of an unreadable guard empty.
-        val points = result.resultPoints.filterNotNull().map { it.x to it.y }
+        val points = result.points()
         return when {
             points.isEmpty() -> image().let { PixelRect(0f, 0f, it.width.toFloat(), it.height.toFloat()) }
             format == PassBarCodeFormat.QR_CODE -> image().let { CodeGeometry.qrRect(it.pixels, it.width, it.height, points) }
@@ -276,6 +310,11 @@ internal object CodeScanner {
         /** Reads the whole image, so the points of each result have a known place. */
         fun pdf417(source: LuminanceSource): List<Result> = read(emptyList()) {
             PDF417Reader().decodeMultiple(BinaryBitmap(HybridBinarizer(source)), DECODE_HINTS).toList()
+        }
+
+        /** Reads a one-dimensional code. */
+        fun bars(source: LuminanceSource): Result? = read(null) {
+            MultiFormatOneDReader(DECODE_HINTS).decode(BinaryBitmap(HybridBinarizer(source)), DECODE_HINTS)
         }
 
         fun aztec(image: PixelImage): Result? = read(null) {

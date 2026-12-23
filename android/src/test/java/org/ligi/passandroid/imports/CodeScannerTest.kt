@@ -7,12 +7,14 @@ import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.data.Offset.offset
 import org.junit.Test
 import org.ligi.passandroid.model.pass.PassBarCodeFormat
+import java.util.Random
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * Failures covered: a 1D code away from the middle row, several 1D codes, a grid, an Aztec code away from the
  * center, Aztec beside QR, a PDF417 grid, a wrong rectangle for a turned 1D code, one result for two places,
- * two results for one place, a tile scan in the import, a scan that does not stop.
+ * two results for one place, a tile scan in the import, a scan that does not stop, a code that is read from
+ * text, a real code that is lost because it has short bars.
  */
 class CodeScannerTest {
 
@@ -56,6 +58,27 @@ class CodeScannerTest {
     private fun page(vararg codes: Drawn, width: Int = 800, height: Int = 1100, background: Byte = WHITE): PixelImage {
         val page = PixelImage(ByteArray(width * height) { background }, width, height)
         codes.forEach { it.draw(page) }
+        return page
+    }
+
+    /** Lines of digits in a font of 5 x 7 pixels. */
+    private fun digits(seed: Long): PixelImage {
+        val random = Random(seed)
+        val page = page()
+        var top = 40
+        while (top < 1000) {
+            val scale = 2 + random.nextInt(5)
+            for (left in 40 until 760 - 6 * scale step 6 * scale) {
+                val glyph = DIGITS[random.nextInt(DIGITS.size)]
+                for (y in 0 until 7 * scale) {
+                    for (x in 0 until 5 * scale) {
+                        val row = glyph.substring(y / scale * 2, y / scale * 2 + 2).toInt(16)
+                        if (row shr (4 - x / scale) and 1 == 1) page.pixels[(top + y) * page.width + left + x] = BLACK
+                    }
+                }
+            }
+            top += 11 * scale
+        }
         return page
     }
 
@@ -164,6 +187,7 @@ class CodeScannerTest {
             BarcodeFormat.EAN_8 to "96385074",
             BarcodeFormat.EAN_13 to "5901234123457",
             BarcodeFormat.UPC_A to "036000291452",
+            BarcodeFormat.UPC_E to "01234565",
         )
         val missed = messages.flatMap { (format, message) ->
             val square = format in setOf(BarcodeFormat.QR_CODE, BarcodeFormat.AZTEC, BarcodeFormat.DATA_MATRIX)
@@ -264,6 +288,21 @@ class CodeScannerTest {
             .containsExactly(pdf417, overlapping, qrInside)
     }
 
+    // Each of these pages gave a code when one row of a one-dimensional code was sufficient.
+    @Test
+    fun textIsNotACode() {
+        listOf(12L, 27L, 28L, 59L).forEach { seed ->
+            listOf(false, true).forEach { tiles ->
+                assertThat(CodeScanner.scan(digits(seed), 0, tiles)).describedAs("page $seed, tiles $tiles").isEmpty()
+            }
+        }
+    }
+
+    @Test
+    fun aBarCodeWithShortBarsIsFound() = listOf(14, 18, 24, 30).forEach { height ->
+        assertScan(false, Drawn("SHORT-128", BarcodeFormat.CODE_128, 240, 503, 320, height))
+    }
+
     @Test
     fun aBarCodeBesideAPdf417CodeStays() {
         val page = page(Drawn("PDF417-BESIDE", BarcodeFormat.PDF_417, 100, 150, 500, 170), bar("BAR-BESIDE", 240, 700))
@@ -299,5 +338,11 @@ class CodeScannerTest {
     private companion object {
         const val BLACK: Byte = 0
         const val WHITE: Byte = -1
+
+        /** The digits 0 to 9: seven rows, two hexadecimal characters for each row. */
+        val DIGITS = listOf(
+            "0E11131519110E", "040C040404040E", "0E11010204081F", "1F02040201110E", "02060A121F0202",
+            "1F101E0101110E", "0608101E11110E", "1F010204080808", "0E11110E11110E", "0E11110F01020C",
+        )
     }
 }
