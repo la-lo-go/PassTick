@@ -120,7 +120,7 @@ internal object CodeScanner {
         checkCancelled: () -> Unit = {},
     ): List<LocatedCode> {
         val reads = Reads(beforeRead)
-        val found = mutableListOf<LocatedCode>()
+        val found = mutableListOf<PlacedCode>()
         val unplaced = mutableListOf<LocatedCode>()
         fun add(result: Result, scanned: () -> PixelImage, place: ((PixelRect) -> PixelRect)?) {
             val format = passFormat(result) ?: return
@@ -131,8 +131,9 @@ internal object CodeScanner {
             }
             val rect = place(codeRect(format, result, scanned))
             val bounds = CodeGeometry.normalize(rect, image.width, image.height)
-            if (found.none { it.shows(format, result.text) && it.bounds.samePlace(bounds) }) {
-                found += LocatedCode(format, result.text, pageIndex, bounds)
+            if (found.none { it.code.shows(format, result.text) && it.code.bounds.samePlace(bounds) }) {
+                val line = result.pointBounds()?.let(place) ?: rect
+                found += PlacedCode(LocatedCode(format, result.text, pageIndex, bounds), rect, line)
             }
         }
         scanTurns(image, reads, checkCancelled, ::add)
@@ -142,10 +143,18 @@ internal object CodeScanner {
         return placed + unplaced.distinct().filter { code -> placed.none { it.shows(code.format, code.message) } }
     }
 
-    /** A PDF417 code can show bars that a reader of one-dimensional codes takes for a code. */
-    fun withoutBarsInPdf417(codes: List<LocatedCode>): List<LocatedCode> {
-        val pdf417 = codes.filter { it.format == PassBarCodeFormat.PDF_417 }
-        return codes.filterNot { code -> code.format.isOneDimensional() && pdf417.any { it.bounds.contains(code.bounds) } }
+    /** A code with its rectangle and the bounds of its reader points, in pixels of the upright image. */
+    private class PlacedCode(val code: LocatedCode, val rect: PixelRect, val line: PixelRect)
+
+    /**
+     * A PDF417 code can show bars that a reader of one-dimensional codes takes for a code. The rectangle of such
+     * a code can be larger than the PDF417 code, but the line that the reader decoded is inside.
+     */
+    private fun withoutBarsInPdf417(codes: List<PlacedCode>): List<LocatedCode> {
+        val pdf417 = codes.filter { it.code.format == PassBarCodeFormat.PDF_417 }
+        return codes
+            .filterNot { bars -> bars.code.format.isOneDimensional() && pdf417.any { it.rect.contains(bars.line) } }
+            .map { it.code }
     }
 
     /**
@@ -261,7 +270,7 @@ internal object CodeScanner {
     private fun NormalizedRect.holdsCenterOf(other: NormalizedRect) =
         (other.left + other.right) / 2 in left..right && (other.top + other.bottom) / 2 in top..bottom
 
-    private fun NormalizedRect.contains(other: NormalizedRect) =
+    private fun PixelRect.contains(other: PixelRect) =
         other.left >= left && other.top >= top && other.right <= right && other.bottom <= bottom
 
     private fun PassBarCodeFormat.isOneDimensional() = !isQuadratic() && this != PassBarCodeFormat.PDF_417

@@ -13,8 +13,8 @@ import kotlin.coroutines.cancellation.CancellationException
 /**
  * Failures covered: a 1D code away from the middle row, several 1D codes, a grid, an Aztec code away from the
  * center, Aztec beside QR, a PDF417 grid, a wrong rectangle for a turned 1D code, one result for two places,
- * two results for one place, a tile scan in the import, a scan that does not stop, a code that is read from
- * text, a real code that is lost because it has short bars.
+ * two results for one place, a tile scan in the import, a scan that does not stop, a code that is read from text or
+ * from a PDF417 code, a real code that is lost because it has short bars.
  */
 class CodeScannerTest {
 
@@ -276,16 +276,17 @@ class CodeScannerTest {
     }
 
     @Test
-    fun onlyABarCodeFullyInsideAPdf417CodeIsDropped() {
-        fun code(format: PassBarCodeFormat, left: Float, right: Float) =
-            LocatedCode(format, "$format $left", 0, NormalizedRect(left, 0.4f, right, 0.5f))
-        val pdf417 = code(PassBarCodeFormat.PDF_417, 0.2f, 0.6f)
-        val inside = code(PassBarCodeFormat.ITF, 0.3f, 0.5f)
-        val overlapping = code(PassBarCodeFormat.ITF, 0.5f, 0.7f)
-        val qrInside = code(PassBarCodeFormat.QR_CODE, 0.3f, 0.4f)
+    fun aBarCodeReadInAPdf417CodeIsDropped() {
+        val pdf417 = Drawn("T1-PDF417", BarcodeFormat.PDF_417, 300, 400, 500, 170)
+        val beside = bar("BAR-BESIDE", 1000, 440, 450)
 
-        assertThat(CodeScanner.withoutBarsInPdf417(listOf(inside, pdf417, overlapping, qrInside)))
-            .containsExactly(pdf417, overlapping, qrInside)
+        listOf(arrayOf(pdf417), arrayOf(pdf417, beside)).forEach { drawn ->
+            val page = page(*drawn, width = 1600, height = 2264)
+            listOf(false, true).forEach { tiles ->
+                assertThat(CodeScanner.scan(page, 0, tiles).map { it.message }).describedAs("tiles $tiles")
+                    .containsExactlyInAnyOrder(*drawn.map { it.message }.toTypedArray())
+            }
+        }
     }
 
     // Each of these pages gave a code when one row of a one-dimensional code was sufficient.
