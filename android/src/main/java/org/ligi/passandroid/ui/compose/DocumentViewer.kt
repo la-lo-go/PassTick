@@ -1,9 +1,16 @@
 package org.ligi.passandroid.ui.compose
 
-import androidx.compose.material3.LocalMinimumInteractiveComponentSize
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.foundation.layout.Column
 import android.graphics.BitmapFactory
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.FilledIconToggleButton
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,7 +21,6 @@ import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.QrCodeScanner
-import androidx.compose.material3.FilledTonalIconToggleButton
 import androidx.compose.material3.Icon
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
@@ -62,6 +68,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.ligi.passandroid.R
 import org.ligi.passandroid.repository.PassArtworkKind
@@ -98,56 +105,97 @@ private const val PdfPageAspect = 0.7071f
 internal fun DocumentViewer(
     pass: PassUiModel,
     documentPages: PassDocumentPages?,
-    pagerState: PagerState,
     highlights: List<DocumentHighlight>,
+    /** The number of the code that the pass shows below the document. */
+    shownCode: Int?,
     showHighlights: Boolean,
     onShowHighlightsChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val artwork = remember(pass.id, pass.artwork) { pass.displayArtwork(listOf(PassArtworkKind.STRIP)) }
     val shown = if (showHighlights) highlights else emptyList()
+    val toggle: @Composable () -> Unit = {
+        if (highlights.isNotEmpty()) HighlightToggle(showHighlights, onShowHighlightsChange)
+    }
     BoxWithConstraints(modifier) {
-        // The column has its own scope, so the width of the box is read here.
-        val frameWidth = maxWidth
-        Column {
-            when {
-                pass.hasDocument && pass.documentPageCount > 0 -> {
-                    val height = (frameWidth / PdfPageAspect).coerceIn(DocumentMinHeight, DocumentMaxHeight)
-                    DocumentFrame(Modifier.fillMaxWidth().height(height)) {
-                        PagedDocument(pass, documentPages, pagerState, shown, Modifier.fillMaxSize())
-                    }
-                }
-                pass.isDocumentPass && artwork != null -> {
-                    val aspect = remember(artwork.bytes) { imageAspect(artwork.bytes) }
-                    val height = (frameWidth / aspect).coerceIn(DocumentMinHeight, DocumentMaxHeight)
-                    DocumentFrame(Modifier.fillMaxWidth().height(height)) {
-                        ArtworkDocument(pass.id, artwork.bytes, shown, Modifier.fillMaxSize())
+        when {
+            pass.hasDocument && pass.documentPageCount > 0 -> {
+                val pagerState = rememberPagerState(pageCount = { pass.documentPageCount })
+                val height = (maxWidth / PdfPageAspect).coerceIn(DocumentMinHeight, DocumentMaxHeight)
+                DocumentFrame(Modifier.fillMaxWidth().height(height)) {
+                    PagedDocument(pass, documentPages, pagerState, shown, Modifier.fillMaxSize())
+                    DocumentControls(toggle, Modifier.align(Alignment.BottomCenter)) {
+                        if (pass.documentPageCount > 1) PageControls(pagerState, highlights, shownCode)
                     }
                 }
             }
-            if (highlights.isNotEmpty()) {
-                HighlightToggle(showHighlights, onShowHighlightsChange, Modifier.align(Alignment.End))
+            pass.isDocumentPass && artwork != null -> {
+                val aspect = remember(artwork.bytes) { imageAspect(artwork.bytes) }
+                val height = (maxWidth / aspect).coerceIn(DocumentMinHeight, DocumentMaxHeight)
+                DocumentFrame(Modifier.fillMaxWidth().height(height)) {
+                    ArtworkDocument(pass.id, artwork.bytes, shown, Modifier.fillMaxSize())
+                    DocumentControls(toggle, Modifier.align(Alignment.BottomCenter))
+                }
             }
         }
     }
 }
 
-/** It is below the frame, so it does not cover a code. */
+/** The controls are on the document, so they do not change the height of the screen content. */
 @Composable
-private fun HighlightToggle(checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Modifier) {
-    // Without the minimum layout size the row stays low. The touch target keeps the minimum size.
-    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
-        FilledTonalIconToggleButton(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            modifier = modifier.padding(top = 4.dp, end = 12.dp).size(32.dp),
+private fun DocumentControls(
+    toggle: @Composable () -> Unit,
+    modifier: Modifier,
+    pageControls: @Composable RowScope.() -> Unit = {},
+) {
+    Row(
+        modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, bottom = 8.dp).heightIn(min = MinTouchTarget),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            Modifier.weight(1f).padding(end = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            content = pageControls,
+        )
+        toggle()
+    }
+}
+
+@Composable
+private fun RowScope.PageControls(pagerState: PagerState, highlights: List<DocumentHighlight>, shownCode: Int?) {
+    val scope = rememberCoroutineScope()
+    Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceContainer) {
+        Text(
+            text = stringResource(R.string.pass_detail_document_page, pagerState.currentPage + 1, pagerState.pageCount),
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+        )
+    }
+    // One code can be on more than one page.
+    val codePages = highlights.filter { it.number == shownCode }.map { it.location.pageIndex }
+    if (codePages.isNotEmpty() && pagerState.currentPage !in codePages) {
+        Surface(
+            onClick = { scope.launch { pagerState.animateScrollToPage(codePages.first()) } },
+            modifier = Modifier.weight(1f, fill = false),
+            shape = RoundedCornerShape(50),
+            color = MaterialTheme.colorScheme.primary,
         ) {
-            Icon(
-                Icons.Default.QrCodeScanner,
-                stringResource(R.string.pass_detail_code_highlights),
-                Modifier.size(20.dp),
+            Text(
+                text = stringResource(R.string.pass_detail_go_to_code_page, codePages.first() + 1),
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
             )
         }
+    }
+}
+
+@Composable
+private fun HighlightToggle(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    FilledIconToggleButton(checked = checked, onCheckedChange = onCheckedChange) {
+        Icon(Icons.Default.QrCodeScanner, stringResource(R.string.pass_detail_code_highlights))
     }
 }
 
@@ -181,7 +229,6 @@ private fun PagedDocument(
     highlights: List<DocumentHighlight>,
     modifier: Modifier,
 ) {
-    val pageCount = pass.documentPageCount
     BoxWithConstraints(modifier) {
         val density = LocalDensity.current
         val targetWidthPx = with(density) { maxWidth.roundToPx() }.coerceAtLeast(1)
@@ -194,19 +241,6 @@ private fun PagedDocument(
                 highlights = highlights.filter { it.location.pageIndex == pageIndex },
                 modifier = Modifier.fillMaxSize(),
             )
-        }
-        if (pageCount > 1) {
-            Surface(
-                modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp),
-                shape = RoundedCornerShape(50),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-            ) {
-                Text(
-                    text = stringResource(R.string.pass_detail_document_page, pagerState.currentPage + 1, pageCount),
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                )
-            }
         }
     }
 }
@@ -304,12 +338,14 @@ private fun ZoomableImage(bitmap: ImageBitmap, highlights: List<DocumentHighligh
     }
 }
 
-/** The outline is a small space outside the code. The touch target has at least the minimum size. */
+/** The colored area is a small space larger than the code. The touch target has at least the minimum size. */
 @Composable
 private fun CodeHighlight(highlight: DocumentHighlight, rect: PixelRect) {
     val description = stringResource(R.string.pass_detail_highlighted_code, highlight.number)
     val enlargeLabel = stringResource(R.string.pass_detail_enlarge_code)
-    val color = MaterialTheme.colorScheme.primary
+    // A page is white in each theme, so the dark theme needs the dark accent. The code stays readable for a scanner.
+    val colors = MaterialTheme.colorScheme
+    val color = if (colors.primary.luminance() > 0.5f) colors.inversePrimary else colors.primary
     val (codeWidth, codeHeight) = with(LocalDensity.current) {
         (rect.right - rect.left).toDp() to (rect.bottom - rect.top).toDp()
     }
@@ -332,7 +368,11 @@ private fun CodeHighlight(highlight: DocumentHighlight, rect: PixelRect) {
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.size(outlineWidth, outlineHeight).border(2.dp, color, HighlightShape))
+        Box(
+            Modifier.size(outlineWidth, outlineHeight)
+                .background(color.copy(alpha = 0.25f), HighlightShape)
+                .border(3.dp, color, HighlightShape),
+        )
     }
 }
 

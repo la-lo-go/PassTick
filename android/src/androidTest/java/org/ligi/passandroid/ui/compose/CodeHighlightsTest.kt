@@ -37,6 +37,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.test.platform.app.InstrumentationRegistry
@@ -363,9 +366,21 @@ class CodeHighlightsTest {
         assertThat(root.captureToImage().asAndroidBitmap().sameAs(zoomed)).isFalse()
     }
 
+    private fun bounds(node: SemanticsNodeInteraction) = node.fetchSemanticsNode().boundsInRoot
+
+    private fun assertInDocument(node: SemanticsNodeInteraction) {
+        val page = bounds(document())
+        val control = bounds(node)
+        assertThat(control.top).isGreaterThanOrEqualTo(page.top)
+        assertThat(control.bottom).isLessThanOrEqualTo(page.bottom)
+        assertThat(control.right).isLessThanOrEqualTo(page.right)
+    }
+
     @Test
-    fun theJumpButtonShowsThePageOfTheCurrentCodeAndTheToggleHidesTheHighlights() {
+    fun theJumpAndTheToggleAreInTheViewerAndTheJumpHidesOnThePageOfTheCode() {
         showPass(pages = 3)
+        // The first code is on the first page, so no jump is necessary.
+        composeRule.onNodeWithText("Code on page 1").assertDoesNotExist()
         repeat(2) {
             composeRule.onNodeWithContentDescription("Next code").performScrollTo().performClick()
             composeRule.waitForIdle()
@@ -375,37 +390,46 @@ class CodeHighlightsTest {
         assertExpanded("Seat 3")
 
         // The element of a page comes when that page is scanned.
-        composeRule.waitUntil(90_000) { composeRule.onAllNodesWithText("Jump to page 3").fetchSemanticsNodes().isNotEmpty() }
-        val jump = composeRule.onNodeWithText("Jump to page 3").performScrollTo()
-        // It is in the row of the code label and has the minimum touch target.
-        val label = composeRule.onNodeWithText("Code 3 of 3").fetchSemanticsNode().boundsInRoot
-        val node = jump.fetchSemanticsNode()
-        assertThat(node.boundsInRoot.center.y).isCloseTo(label.center.y, offset(1f))
-        assertThat(node.boundsInRoot.left).isGreaterThan(label.right)
-        assertThat(node.touchBoundsInRoot.height).isGreaterThanOrEqualTo(with(composeRule.density) { 48.dp.toPx() } - 1)
-        // The toggle is below the page, so it cannot cover a code.
-        val toggle = composeRule.onNodeWithContentDescription("Code highlights").fetchSemanticsNode()
-        assertThat(toggle.positionInRoot.y).isGreaterThanOrEqualTo(document().fetchSemanticsNode().let {
-            it.positionInRoot.y + it.size.height
-        })
-        capture("t1-jump-button")
-        composeRule.onNodeWithText("Jump to page 3").performClick()
+        composeRule.waitUntil(90_000) { composeRule.onAllNodesWithText("Code on page 3").fetchSemanticsNodes().isNotEmpty() }
+        val jump = composeRule.onNodeWithText("Code on page 3")
+        val toggle = composeRule.onNodeWithContentDescription("Code highlights")
+        toggle.performScrollTo()
+        assertInDocument(jump)
+        assertInDocument(toggle)
+        assertThat(bounds(toggle).left).isGreaterThanOrEqualTo(bounds(jump).right)
+        assertThat(jump.fetchSemanticsNode().touchBoundsInRoot.height)
+            .isGreaterThanOrEqualTo(with(composeRule.density) { 48.dp.toPx() } - 1)
+        val layouts = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithText("Code on page 3", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertThat(layouts.single().isLineEllipsized(0)).isFalse()
+        capture("t5-jump-button")
+
+        val codeLabel = composeRule.onNodeWithText("Code 3 of 3")
+        val before = bounds(codeLabel).top - bounds(document()).top
+        jump.performClick()
         waitForDescription("Code 3 on the document")
         composeRule.onNodeWithText("Page 3 of 3").assertExists()
-        capture("t1-after-jump")
+        jump.assertDoesNotExist()
+        assertThat(bounds(codeLabel).top - bounds(document()).top).isCloseTo(before, offset(1f))
+        capture("t5-after-jump")
 
-        composeRule.onNodeWithContentDescription("Code highlights").performClick()
+        toggle.performClick()
         composeRule.waitForIdle()
         highlight(3).assertDoesNotExist()
         assertThat(actions).contains(PassDetailAction.SetShowCodeHighlights(false))
-        capture("t1-highlights-off")
+        capture("t5-highlights-off")
     }
 
     @Test
-    fun aPassWithOneCodeShowsTheJumpButtonAlone() {
+    fun aPassWithOneCodeShowsTheJumpOnlyOnAnotherPage() {
         showPass(pages = 3, heldCodes = 1)
+        composeRule.onNodeWithText("Code on page 1").assertDoesNotExist()
 
-        composeRule.onNodeWithText("Jump to page 1").assertExists()
+        document().performTouchInput { swipeLeft() }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Code on page 1").assertExists()
         composeRule.onNodeWithText("Code 1 of 1").assertDoesNotExist()
     }
 
@@ -413,7 +437,7 @@ class CodeHighlightsTest {
     fun aOnePageDocumentHasNoJumpButton() {
         showPass(pages = 1)
 
-        assertThat(composeRule.onAllNodesWithText("Jump to page", substring = true).fetchSemanticsNodes()).isEmpty()
+        assertThat(composeRule.onAllNodesWithText("Code on page", substring = true).fetchSemanticsNodes()).isEmpty()
     }
 
     @Test

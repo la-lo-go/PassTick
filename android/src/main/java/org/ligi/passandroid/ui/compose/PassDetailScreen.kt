@@ -1,10 +1,7 @@
 package org.ligi.passandroid.ui.compose
 
-import androidx.compose.material3.ripple
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -19,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
@@ -538,30 +536,9 @@ internal fun PassDetailSectionList(
         val index = held.indexOfFirst { it.format == location.format && it.message == location.message }
         if (index < 0) null else DocumentHighlight(location, index + 1) { onBarcodePin(held[index]) }
     }
-    val pageCount = pass.documentPageCount
-    val documentPager = rememberPagerState(pageCount = { pageCount })
-    val documentRequester = remember { BringIntoViewRequester() }
-    val scope = rememberCoroutineScope()
-    val canJump = pass.hasDocument && pageCount > 1 && pass.isDocumentPass &&
-        PassDetailSection.ARTWORK in visibleSections
-    val jumpButton: JumpButton = { code, modifier ->
-        val page = highlights.firstOrNull { held[it.number - 1] == code }?.location?.pageIndex
-        if (canJump && page != null) {
-            CodePill(
-                stringResource(R.string.pass_detail_jump_to_page, page + 1),
-                // A small clickable element still gets the minimum touch target, without a larger layout.
-                modifier.clickable(interactionSource = null, indication = ripple(bounded = false), role = Role.Button) {
-                    scope.launch {
-                        documentRequester.bringIntoView()
-                        documentPager.animateScrollToPage(page)
-                    }
-                },
-                textColor = MaterialTheme.colorScheme.primary,
-            )
-        }
-    }
+    val codePager = rememberPagerState(pageCount = { held.size })
     val passCodes: @Composable () -> Unit = {
-        PassCodes(pass, emphasized, codeViewOptions, onBarcodeHoldChanged, onBarcodePin, jumpButton)
+        PassCodes(held, codePager, emphasized, codeViewOptions, onBarcodeHoldChanged, onBarcodePin)
     }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
         visibleSections.forEach { section ->
@@ -571,11 +548,11 @@ internal fun PassDetailSectionList(
                         DocumentViewer(
                             pass = pass,
                             documentPages = documentPages,
-                            pagerState = documentPager,
                             highlights = highlights,
+                            shownCode = if (showCode) codePager.currentPage + 1 else null,
                             showHighlights = showCodeHighlights,
                             onShowHighlightsChange = { onAction(PassDetailAction.SetShowCodeHighlights(it)) },
-                            modifier = Modifier.fillMaxWidth().bringIntoViewRequester(documentRequester),
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                     PassDetailSection.BARCODE, PassDetailSection.FIELDS -> when {
@@ -657,15 +634,14 @@ private fun BarcodeCard(codes: @Composable () -> Unit) {
 
 @Composable
 private fun PassCodes(
-    pass: PassUiModel,
+    codes: List<DisplayableCode>,
+    pagerState: PagerState,
     emphasized: Boolean,
     codeViewOptions: CodeViewOptions,
     onHoldChanged: (DisplayableCode?) -> Unit,
     onPin: (DisplayableCode) -> Unit,
-    jumpButton: JumpButton,
 ) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        val codes = pass.displayableCodes()
         when {
             codes.isEmpty() -> Text(
                 stringResource(R.string.pass_detail_no_barcode),
@@ -673,11 +649,8 @@ private fun PassCodes(
                 color = Color.Black,
                 style = MaterialTheme.typography.titleMedium,
             )
-            codes.size == 1 -> {
-                SinglePassCode(codes.first(), emphasized, codeViewOptions, onHoldChanged, onPin)
-                jumpButton(codes.first(), Modifier.padding(top = 8.dp, bottom = 4.dp))
-            }
-            else -> BarcodePager(codes, emphasized, codeViewOptions, onHoldChanged, onPin, jumpButton)
+            codes.size == 1 -> SinglePassCode(codes.first(), emphasized, codeViewOptions, onHoldChanged, onPin)
+            else -> BarcodePager(codes, pagerState, emphasized, codeViewOptions, onHoldChanged, onPin)
         }
     }
 }
@@ -813,17 +786,16 @@ private val BarcodePagerArrowWidth = 48.dp
 @Composable
 private fun BarcodePager(
     codes: List<DisplayableCode>,
+    pagerState: PagerState,
     emphasized: Boolean,
     options: CodeViewOptions,
     onHoldChanged: (DisplayableCode?) -> Unit,
     onPin: (DisplayableCode) -> Unit,
-    jumpButton: JumpButton,
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         val showArrows = codes.size > 1
         val pagerWidth = if (showArrows) maxWidth - BarcodePagerArrowWidth * 2 else maxWidth
         val height = codes.maxOf { codeHeight(it.format, pagerWidth, emphasized, options.sizeStep) }
-        val pagerState = rememberPagerState(pageCount = { codes.size })
         val zoomState = rememberCodeZoomState()
         val scope = rememberCoroutineScope()
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -856,30 +828,18 @@ private fun BarcodePager(
                     )
                 }
             }
-            Row(
+            Surface(
                 Modifier.padding(top = 8.dp, bottom = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.surfaceContainer,
             ) {
-                CodePill(stringResource(R.string.pass_detail_code_page, pagerState.currentPage + 1, codes.size))
-                jumpButton(codes[pagerState.currentPage], Modifier)
+                Text(
+                    stringResource(R.string.pass_detail_code_page, pagerState.currentPage + 1, codes.size),
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
             }
         }
-    }
-}
-
-/** The small "Jump to page" element of a code. It shows nothing if the page of the code is not known. */
-private typealias JumpButton = @Composable (DisplayableCode, Modifier) -> Unit
-
-@Composable
-private fun CodePill(text: String, modifier: Modifier = Modifier, textColor: Color = Color.Unspecified) {
-    Surface(modifier, shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceContainer) {
-        Text(
-            text,
-            color = textColor,
-            style = MaterialTheme.typography.labelMedium,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-        )
     }
 }
 
