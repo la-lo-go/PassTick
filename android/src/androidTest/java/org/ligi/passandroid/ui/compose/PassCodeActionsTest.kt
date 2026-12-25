@@ -24,6 +24,7 @@ import org.ligi.passandroid.imports.NormalizedRect
 import org.ligi.passandroid.model.pass.PassBarCodeFormat
 import org.ligi.passandroid.model.pass.PassType
 import org.ligi.passandroid.repository.ThemeMode
+import org.ligi.passandroid.ui.barcode.CodeViewOptions
 import org.ligi.passandroid.ui.state.PassBarcodeUiModel
 import org.ligi.passandroid.ui.state.PassDetailAction
 import org.ligi.passandroid.ui.state.PassUiModel
@@ -53,8 +54,8 @@ class PassCodeActionsTest {
         barcodes = codes.map { (format, message) -> PassBarcodeUiModel(format, message, "Text $message") },
     )
 
-    private fun showDetail(pass: PassUiModel) = composeRule.setContent {
-        PassTheme(ThemeMode.LIGHT) { PassDetailScreen(pass, onAction = actions::add) }
+    private fun showDetail(pass: PassUiModel, options: CodeViewOptions = CodeViewOptions()) = composeRule.setContent {
+        PassTheme(ThemeMode.LIGHT) { PassDetailScreen(pass, codeViewOptions = options, onAction = actions::add) }
     }
 
     private fun inDialog(text: String) = composeRule.onNode(hasText(text) and hasAnyAncestor(isDialog()))
@@ -65,20 +66,36 @@ class PassCodeActionsTest {
         return nodes[nodes.fetchSemanticsNodes().indices.first { nodes[it].isDisplayed() }]
     }
 
-    private fun assertEnlarged(format: PassBarCodeFormat, message: String) {
-        showDetail(pass(format to message))
-        val preview = composeRule.onNodeWithContentDescription("Pass code. Hold or tap to enlarge")
+    private fun assertEnlarged(format: PassBarCodeFormat, message: String, options: CodeViewOptions = CodeViewOptions()) {
+        showDetail(pass(format to message), options)
+        assertShownCodeEnlarges()
+    }
+
+    private fun assertShownCodeEnlarges() {
+        val preview = shown("Pass code. Hold or tap to enlarge")
         val card = preview.fetchSemanticsNode().size
 
         preview.performClick()
 
-        val enlarged = composeRule.onNodeWithContentDescription("Expanded pass code").fetchSemanticsNode().size
+        val enlarged = shown("Expanded pass code").fetchSemanticsNode().size
         assertThat(enlarged.width).isGreaterThanOrEqualTo(card.width)
         assertThat(enlarged.height).isGreaterThanOrEqualTo(card.height)
     }
 
     @Test
     fun anEnlargedLinearCodeIsNotSmallerThanOnTheCard() = assertEnlarged(PassBarCodeFormat.EAN_13, "4006381333931")
+
+    @Test
+    fun anEnlargedLinearCodeWithAQuarterTurnIsNotSmallerThanOnTheCard() =
+        assertEnlarged(PassBarCodeFormat.EAN_13, "4006381333931", CodeViewOptions(rotateQuarterTurn = true))
+
+    @Test
+    fun anEnlargedLinearCodeBesideASquareCodeIsNotSmallerThanOnTheCard() {
+        showDetail(pass(PassBarCodeFormat.QR_CODE to "one", PassBarCodeFormat.EAN_13 to "4006381333931"))
+        composeRule.onNodeWithContentDescription("Next code").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertShownCodeEnlarges()
+    }
 
     @Test
     fun anEnlargedSquareCodeIsNotSmallerThanOnTheCard() = assertEnlarged(PassBarCodeFormat.QR_CODE, "ticket-one")

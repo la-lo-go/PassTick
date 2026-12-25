@@ -243,8 +243,10 @@ private fun ExpandedCodeTexts(position: String?, alternativeText: String?) {
 private fun ExpandedCode(code: DisplayableCode, options: CodeViewOptions, modifier: Modifier) {
     BoxWithConstraints(modifier) {
         val zoomState = rememberCodeZoomState()
-        val aspectRatio = if (code.format.isQuadratic()) 1f else 2.6f
-        val baseHeight = min(maxWidth / aspectRatio * codeSizeStepFactor(options.sizeStep), maxHeight)
+        // The length of a turned code is its height.
+        val aspectRatio = if (code.format.isQuadratic() || options.rotateQuarterTurn) 1f else 2.6f
+        val height = (maxWidth / aspectRatio).coerceAtLeast(MaxCardCodeHeight)
+        val baseHeight = min(height * codeSizeStepFactor(options.sizeStep), maxHeight)
         Box(
             Modifier.fillMaxWidth().height(min(baseHeight * zoomState.layoutScale, maxHeight)).pinchCodeSize(zoomState),
             contentAlignment = Alignment.Center,
@@ -261,6 +263,9 @@ private fun ExpandedCode(code: DisplayableCode, options: CodeViewOptions, modifi
         }
     }
 }
+
+// The card gives a code at most this height, so the enlarged code is never smaller.
+private val MaxCardCodeHeight = 300.dp
 
 private const val MinCodeZoom = 0.4f
 private const val MaxCodeZoom = 3f
