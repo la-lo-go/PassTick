@@ -8,7 +8,9 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.FilledIconToggleButton
+import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.Image
@@ -61,6 +63,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
@@ -103,6 +106,7 @@ private val HighlightColor = Color(0xFFE65100)
 
 private val DocumentMinHeight = 200.dp
 private val DocumentMaxHeight = 560.dp
+private const val DocumentWindowFraction = 0.6f
 private const val PdfPageAspect = 0.7071f
 
 @Composable
@@ -118,14 +122,18 @@ internal fun DocumentViewer(
 ) {
     val artwork = remember(pass.id, pass.artwork) { pass.displayArtwork(listOf(PassArtworkKind.STRIP)) }
     val shown = if (showHighlights) highlights else emptyList()
+    val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+    // The user must also see what is below the document.
+    val maxHeight = (windowHeight * DocumentWindowFraction).coerceIn(DocumentMinHeight, DocumentMaxHeight)
     val toggle: @Composable () -> Unit = {
         if (highlights.isNotEmpty()) HighlightToggle(showHighlights, onShowHighlightsChange)
     }
     BoxWithConstraints(modifier) {
         when {
             pass.hasDocument && pass.documentPageCount > 0 -> {
-                val pagerState = rememberPagerState(pageCount = { pass.documentPageCount })
-                val height = (maxWidth / PdfPageAspect).coerceIn(DocumentMinHeight, DocumentMaxHeight)
+                val pagerState = key(pass.id) { rememberPagerState(pageCount = { pass.documentPageCount }) }
+                OpenAtFirstCode(pass.id, pagerState, highlights)
+                val height = (maxWidth / PdfPageAspect).coerceIn(DocumentMinHeight, maxHeight)
                 DocumentFrame(Modifier.fillMaxWidth().height(height)) {
                     PagedDocument(pass, documentPages, pagerState, shown, Modifier.fillMaxSize())
                     DocumentControls(toggle, Modifier.align(Alignment.BottomCenter)) {
@@ -135,13 +143,26 @@ internal fun DocumentViewer(
             }
             pass.isDocumentPass && artwork != null -> {
                 val aspect = remember(artwork.bytes) { imageAspect(artwork.bytes) }
-                val height = (maxWidth / aspect).coerceIn(DocumentMinHeight, DocumentMaxHeight)
+                val height = (maxWidth / aspect).coerceIn(DocumentMinHeight, maxHeight)
                 DocumentFrame(Modifier.fillMaxWidth().height(height)) {
                     ArtworkDocument(pass.id, artwork.bytes, shown, Modifier.fillMaxSize())
                     DocumentControls(toggle, Modifier.align(Alignment.BottomCenter))
                 }
             }
         }
+    }
+}
+
+/** Shows the first page with a code one time. The scan goes page by page, so its first result has that page. */
+@Composable
+private fun OpenAtFirstCode(passId: String, pagerState: PagerState, highlights: List<DocumentHighlight>) {
+    var done by rememberSaveable(passId) { mutableStateOf(false) }
+    val firstPage = highlights.minOfOrNull { it.location.pageIndex }
+    LaunchedEffect(passId, firstPage) {
+        if (done || firstPage == null) return@LaunchedEffect
+        done = true
+        // A user who already turned the page keeps that page.
+        if (pagerState.currentPage == 0 && !pagerState.isScrollInProgress) pagerState.scrollToPage(firstPage)
     }
 }
 

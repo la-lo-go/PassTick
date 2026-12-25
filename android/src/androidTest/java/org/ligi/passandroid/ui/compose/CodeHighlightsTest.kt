@@ -42,6 +42,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.flow.map
 import com.google.zxing.BarcodeFormat
@@ -215,9 +216,9 @@ class CodeHighlightsTest {
     private var showHighlights by mutableStateOf(true)
     private val actions = mutableListOf<PassDetailAction>()
 
-    private fun showPass(pages: Int, heldCodes: Int = pages) {
+    private fun showPass(pages: Int, heldCodes: Int = pages, blankPages: Int = 0) {
         val stored = stored("highlights-screen-$pages")
-        writePdf(File(stored.directory, "source.pdf"), tickets.take(pages).map { listOf(qr(it)) })
+        writePdf(File(stored.directory, "source.pdf"), List(blankPages) { emptyList<Drawn>() } + tickets.take(pages).map { listOf(qr(it)) })
         val pass = PassUiModel(
             id = stored.id,
             description = "Concert",
@@ -231,7 +232,7 @@ class CodeHighlightsTest {
             locations = emptyList(),
             calendarEvent = null,
             hasDocument = true,
-            documentPageCount = pages,
+            documentPageCount = blankPages + pages,
             barcodes = tickets.take(heldCodes).mapIndexed { index, message ->
                 PassBarcodeUiModel(PassBarCodeFormat.QR_CODE, message, "Seat ${index + 1}")
             },
@@ -431,6 +432,32 @@ class CodeHighlightsTest {
 
         composeRule.onNodeWithText("Go to code").assertExists()
         composeRule.onNodeWithText("Code 1 of 1").assertDoesNotExist()
+    }
+
+    @Test
+    fun theDocumentOpensAtTheFirstPageWithACodeOneTime() {
+        showPass(pages = 2, blankPages = 1)
+        composeRule.onNodeWithText("Page 2 of 3").assertExists()
+
+        document().performTouchInput { swipeRight() }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Page 1 of 3").assertExists()
+    }
+
+    @Test
+    fun theCodeIsOneTapAwayWhileItsCardIsOutOfView() {
+        showPass(pages = 3)
+        val window = composeRule.activity.window.decorView.height
+        assertThat(document().fetchSemanticsNode().size.height).isLessThanOrEqualTo((window * 0.6f).toInt() + 1)
+        capture("show-code-button")
+
+        composeRule.onNodeWithContentDescription("Show code").performClick()
+        assertExpanded("Seat 1")
+
+        composeRule.onNodeWithContentDescription("Share code 1").performScrollTo()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Show code").assertDoesNotExist()
     }
 
     @Test

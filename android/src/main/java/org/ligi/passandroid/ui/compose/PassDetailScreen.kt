@@ -71,6 +71,8 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FabPosition
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -98,6 +100,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.Dp
@@ -162,6 +166,8 @@ fun PassDetailScreen(
     var pinnedCode by remember(pass?.id) { mutableStateOf<DisplayableCode?>(null) }
     var firstCodePinned by remember(pass?.id) { mutableStateOf(initialCodeExpanded) }
     val expandedCode = heldCode ?: pinnedCode ?: pass?.displayableCodes()?.firstOrNull().takeIf { firstCodePinned }
+    // It stays true when the pass shows no code.
+    var codeInView by remember(pass?.id) { mutableStateOf(true) }
     var locatedCodes by remember(pass?.id) { mutableStateOf(emptyList<LocatedCode>()) }
     // The scan reads the document or the strip image. Other changes of the pass need no new scan.
     val stripHash = remember(pass?.artwork) {
@@ -179,6 +185,7 @@ fun PassDetailScreen(
         if (pass != null && pass.hasDisplayableCode()) onAction(PassDetailAction.RecordUse)
     }
     val codes = pass?.displayableCodes().orEmpty()
+    val codePager = rememberPagerState(pageCount = { codes.size })
     if (pass != null && expandedCode != null) {
         ExpandedPassCodeDialog(
             passName = pass.description,
@@ -449,6 +456,19 @@ fun PassDetailScreen(
                 },
             )
         },
+        // The controls of the document are at its corners, so the button is in the center.
+        floatingActionButtonPosition = FabPosition.Center,
+        floatingActionButton = {
+            if (pass?.isDocumentPass == true && !codeInView) {
+                val label = stringResource(R.string.pass_detail_show_code)
+                ExtendedFloatingActionButton(
+                    onClick = { pinnedCode = codes.getOrNull(codePager.currentPage) },
+                    // TalkBack reads the icon, because the button hides its text from it.
+                    icon = { Icon(Icons.Default.QrCode, label) },
+                    text = { Text(label) },
+                )
+            }
+        },
     ) { padding ->
         if (pass == null) {
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { Text(stringResource(R.string.pass_detail_pass_not_found)) }
@@ -479,6 +499,10 @@ fun PassDetailScreen(
                         hiddenSections = hiddenPassDetailSections,
                         documentPages = documentPages,
                         codeViewOptions = codeViewOptions,
+                        codePager = codePager,
+                        codeModifier = Modifier.onGloballyPositioned {
+                            codeInView = it.boundsInRoot().height * 2 >= it.size.height
+                        },
                         onAction = onAction,
                         locatedCodes = locatedCodes,
                         showCodeHighlights = showCodeHighlights,
@@ -511,6 +535,8 @@ internal fun PassDetailSectionList(
     hiddenSections: Set<PassDetailSection>,
     documentPages: PassDocumentPages? = null,
     codeViewOptions: CodeViewOptions = CodeViewOptions(),
+    codePager: PagerState = rememberPagerState { pass.displayableCodes().size },
+    codeModifier: Modifier = Modifier,
     onAction: (PassDetailAction) -> Unit,
     onBarcodeHoldChanged: (DisplayableCode?) -> Unit,
     onBarcodePin: (DisplayableCode) -> Unit,
@@ -537,10 +563,11 @@ internal fun PassDetailSectionList(
         val index = held.indexOfFirst { it.format == location.format && it.message == location.message }
         if (index < 0) null else DocumentHighlight(location, index + 1) { onBarcodePin(held[index]) }
     }
-    val codePager = rememberPagerState(pageCount = { held.size })
     val passCodes: @Composable () -> Unit = {
-        PassCodes(held, codePager, emphasized, codeViewOptions, onBarcodeHoldChanged, onBarcodePin) {
-            onAction(PassDetailAction.ShareCode(it))
+        Box(codeModifier) {
+            PassCodes(held, codePager, emphasized, codeViewOptions, onBarcodeHoldChanged, onBarcodePin) {
+                onAction(PassDetailAction.ShareCode(it))
+            }
         }
     }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
