@@ -276,6 +276,7 @@
     <string name="timeline_turn_reminder_off">Turn reminder off</string>
     <string name="timeline_remind_me">Remind me</string>
     <string name="timeline_open_pass">Open pass</string>
+    <string name="timeline_until">Until %1$s</string>
     <string name="timeline_today">Today</string>
     <string name="timeline_upcoming">Upcoming</string>
     <string name="timeline_past">Past</string>

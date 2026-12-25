@@ -195,7 +195,6 @@ private fun AgendaContent(
                         TimelineEventRow(
                             event = event,
                             title = state.passCardTitles[event.pass.passId] ?: event.title,
-                            zoneId = state.timeline.zoneId,
                             reminderEnabled = event.id in state.reminderEventIds,
                             highlighted = event.id == state.timeline.nearestEventId,
                             onAction = onAction,
@@ -263,7 +262,6 @@ private fun TimelineContent(
                 TimelineEventRow(
                     event = event,
                     title = state.passCardTitles[event.pass.passId] ?: event.title,
-                    zoneId = state.timeline.zoneId,
                     reminderEnabled = event.id in state.reminderEventIds,
                     highlighted = event.id == state.timeline.nearestEventId,
                     onAction = onAction,
@@ -280,7 +278,6 @@ private fun TimelineContent(
 private fun TimelineEventRow(
     event: PassEvent,
     title: String,
-    zoneId: org.threeten.bp.ZoneId,
     reminderEnabled: Boolean,
     highlighted: Boolean,
     onAction: (TimelineAction) -> Unit,
@@ -324,7 +321,7 @@ private fun TimelineEventRow(
                     .background(containerColor)
                     .padding(horizontal = 16.dp, vertical = 14.dp),
             ) {
-                EventSummary(event, title, zoneId, Modifier.fillMaxWidth())
+                EventSummary(event, title, Modifier.fillMaxWidth())
             }
         }
     }
@@ -471,7 +468,6 @@ internal fun timelineItemIndex(timeline: PassTimeline, eventId: String?): Int? {
 private fun EventSummary(
     event: PassEvent,
     title: String,
-    zoneId: org.threeten.bp.ZoneId,
     modifier: Modifier = Modifier,
 ) {
     val timeFormatter = remember { DateTimeFormatter.ofPattern("d MMM yyyy · HH:mm") }
@@ -490,7 +486,7 @@ private fun EventSummary(
             overflow = TextOverflow.Ellipsis,
         )
         Text(
-            text = event.startsAt.atZone(zoneId).format(timeFormatter),
+            text = event.shownAt.format(timeFormatter).let { if (event.isEndOnly) stringResource(R.string.timeline_until, it) else it },
             style = MaterialTheme.typography.bodyLarge,
         )
         event.location?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
