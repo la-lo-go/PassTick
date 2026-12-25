@@ -780,6 +780,9 @@ private fun SinglePassCode(
     }
 }
 
+// The code area is white in each theme, so its controls do not follow the theme.
+private val OnCodeAreaColor = Color(0xFF44474E)
+
 // Matches the default IconButton touch target reserved on each side of the pager.
 private val BarcodePagerArrowWidth = 48.dp
 
@@ -874,7 +877,7 @@ private fun BarcodePagerArrow(
     IconButton(
         onClick = onClick,
         enabled = enabled,
-        colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
+        colors = IconButtonDefaults.iconButtonColors(contentColor = OnCodeAreaColor),
     ) {
         Icon(icon, contentDescription)
     }
