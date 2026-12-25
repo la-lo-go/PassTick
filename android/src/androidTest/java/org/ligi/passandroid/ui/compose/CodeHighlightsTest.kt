@@ -292,7 +292,7 @@ class CodeHighlightsTest {
         assertExpanded("Seat 2")
 
         // The outline has a fixed space on each side of the code.
-        val gap = with(composeRule.density) { 8.dp.toPx() }
+        val gap = with(composeRule.density) { 16.dp.toPx() }
         val small = highlight(2).fetchSemanticsNode().size.width - gap
         document().performTouchInput { doubleClick(percentOffset(0.1f, 0.3f)) }
         composeRule.waitForIdle()
@@ -380,7 +380,7 @@ class CodeHighlightsTest {
     fun theJumpAndTheToggleAreInTheViewerAndTheJumpHidesOnThePageOfTheCode() {
         showPass(pages = 3)
         // The first code is on the first page, so no jump is necessary.
-        composeRule.onNodeWithText("Code on page 1").assertDoesNotExist()
+        composeRule.onNodeWithText("Go to code").assertDoesNotExist()
         repeat(2) {
             composeRule.onNodeWithContentDescription("Next code").performScrollTo().performClick()
             composeRule.waitForIdle()
@@ -390,8 +390,8 @@ class CodeHighlightsTest {
         assertExpanded("Seat 3")
 
         // The element of a page comes when that page is scanned.
-        composeRule.waitUntil(90_000) { composeRule.onAllNodesWithText("Code on page 3").fetchSemanticsNodes().isNotEmpty() }
-        val jump = composeRule.onNodeWithText("Code on page 3")
+        composeRule.waitUntil(90_000) { composeRule.onAllNodesWithText("Go to code").fetchSemanticsNodes().isNotEmpty() }
+        val jump = composeRule.onNodeWithText("Go to code")
         val toggle = composeRule.onNodeWithContentDescription("Code highlights")
         toggle.performScrollTo()
         assertInDocument(jump)
@@ -400,7 +400,7 @@ class CodeHighlightsTest {
         assertThat(jump.fetchSemanticsNode().touchBoundsInRoot.height)
             .isGreaterThanOrEqualTo(with(composeRule.density) { 48.dp.toPx() } - 1)
         val layouts = mutableListOf<TextLayoutResult>()
-        composeRule.onNodeWithText("Code on page 3", useUnmergedTree = true)
+        composeRule.onNodeWithText("Go to code", useUnmergedTree = true)
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         assertThat(layouts.single().isLineEllipsized(0)).isFalse()
         capture("t5-jump-button")
@@ -424,12 +424,12 @@ class CodeHighlightsTest {
     @Test
     fun aPassWithOneCodeShowsTheJumpOnlyOnAnotherPage() {
         showPass(pages = 3, heldCodes = 1)
-        composeRule.onNodeWithText("Code on page 1").assertDoesNotExist()
+        composeRule.onNodeWithText("Go to code").assertDoesNotExist()
 
         document().performTouchInput { swipeLeft() }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Code on page 1").assertExists()
+        composeRule.onNodeWithText("Go to code").assertExists()
         composeRule.onNodeWithText("Code 1 of 1").assertDoesNotExist()
     }
 
@@ -437,7 +437,7 @@ class CodeHighlightsTest {
     fun aOnePageDocumentHasNoJumpButton() {
         showPass(pages = 1)
 
-        assertThat(composeRule.onAllNodesWithText("Code on page", substring = true).fetchSemanticsNodes()).isEmpty()
+        assertThat(composeRule.onAllNodesWithText("Go to code").fetchSemanticsNodes()).isEmpty()
     }
 
     @Test

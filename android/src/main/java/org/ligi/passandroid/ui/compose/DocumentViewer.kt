@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.FilledIconToggleButton
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
@@ -94,8 +94,12 @@ internal data class DocumentHighlight(
 )
 
 private val MinTouchTarget = 48.dp
-private val HighlightGap = 4.dp
+// A scanner needs a clear area around the code. With 4 dp some readers do not find the code.
+private val HighlightGap = 8.dp
 private val HighlightShape = RoundedCornerShape(12.dp)
+
+// The page is white in each theme, and a dark pass color looks gray on it. So the color does not follow the theme.
+private val HighlightColor = Color(0xFFE65100)
 
 private val DocumentMinHeight = 200.dp
 private val DocumentMaxHeight = 560.dp
@@ -165,7 +169,7 @@ private fun DocumentControls(
 @Composable
 private fun RowScope.PageControls(pagerState: PagerState, highlights: List<DocumentHighlight>, shownCode: Int?) {
     val scope = rememberCoroutineScope()
-    Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceContainer) {
+    Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 2.dp) {
         Text(
             text = stringResource(R.string.pass_detail_document_page, pagerState.currentPage + 1, pagerState.pageCount),
             style = MaterialTheme.typography.labelMedium,
@@ -182,7 +186,7 @@ private fun RowScope.PageControls(pagerState: PagerState, highlights: List<Docum
             color = MaterialTheme.colorScheme.primary,
         ) {
             Text(
-                text = stringResource(R.string.pass_detail_go_to_code_page, codePages.first() + 1),
+                text = stringResource(R.string.pass_detail_go_to_code),
                 style = MaterialTheme.typography.labelMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -343,9 +347,6 @@ private fun ZoomableImage(bitmap: ImageBitmap, highlights: List<DocumentHighligh
 private fun CodeHighlight(highlight: DocumentHighlight, rect: PixelRect) {
     val description = stringResource(R.string.pass_detail_highlighted_code, highlight.number)
     val enlargeLabel = stringResource(R.string.pass_detail_enlarge_code)
-    // A page is white in each theme, so the dark theme needs the dark accent. The code stays readable for a scanner.
-    val colors = MaterialTheme.colorScheme
-    val color = if (colors.primary.luminance() > 0.5f) colors.inversePrimary else colors.primary
     val (codeWidth, codeHeight) = with(LocalDensity.current) {
         (rect.right - rect.left).toDp() to (rect.bottom - rect.top).toDp()
     }
@@ -370,8 +371,8 @@ private fun CodeHighlight(highlight: DocumentHighlight, rect: PixelRect) {
     ) {
         Box(
             Modifier.size(outlineWidth, outlineHeight)
-                .background(color.copy(alpha = 0.25f), HighlightShape)
-                .border(3.dp, color, HighlightShape),
+                .background(HighlightColor.copy(alpha = 0.3f), HighlightShape)
+                .border(3.dp, HighlightColor, HighlightShape),
         )
     }
 }
