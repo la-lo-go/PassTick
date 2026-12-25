@@ -318,6 +318,8 @@ fun PassTickApp(
     // The pass whose tickets the user selects before a share or a save.
     var partSheetPassId by rememberSaveable { mutableStateOf<String?>(null) }
     var partSheetSaves by rememberSaveable { mutableStateOf(false) }
+    // The position of the only code that the sheet offers. It is null when the user selects the tickets.
+    var partSheetCode by rememberSaveable { mutableStateOf<Int?>(null) }
     val exportArchiveLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument(backupMimeType),
     ) { uri ->
@@ -422,6 +424,7 @@ fun PassTickApp(
         if (pass?.offersParts == true) {
             partSheetPassId = passId
             partSheetSaves = saves
+            partSheetCode = null
         } else if (saves) {
             exportPassId = passId
             exportPart = PassPart.Whole
@@ -621,6 +624,11 @@ fun PassTickApp(
             PassDetailAction.Edit -> backStack.add(AppDestination.EditPass(passId))
             is PassDetailAction.EditDate -> backStack.add(AppDestination.EditPass(passId, action.field))
             PassDetailAction.Share -> givePassFile(passId, saves = false)
+            is PassDetailAction.ShareCode -> {
+                partSheetPassId = passId
+                partSheetSaves = false
+                partSheetCode = action.index
+            }
             PassDetailAction.Export -> givePassFile(passId, saves = true)
             PassDetailAction.OpenImageExport -> backStack.add(AppDestination.ExportImage(passId))
             PassDetailAction.AddToCalendar -> {
@@ -856,6 +864,7 @@ fun PassTickApp(
                     PartSheet(
                         pass = pass,
                         saves = partSheetSaves,
+                        code = partSheetCode,
                         codeScan = viewModel::codeScan,
                         onDismiss = { partSheetPassId = null },
                         onConfirm = { parts ->

@@ -99,9 +99,21 @@ internal fun PartPicker(pass: PassUiModel, scan: CodeScan?, selection: PartSelec
             PartScope.SEPARATE -> codes.takeUnless { selection.splitsByPage(codes.size, pass.pageCount) }.orEmpty()
             else -> emptyList()
         }
-        if (offered.any { pass.offeredPage(it, scan) != null }) {
-            IncludePageSwitch(pass.hasDocument, selection.includePage) { onSelect(selection.copy(includePage = it)) }
-        }
+        PageOption(pass, scan, offered, selection, onSelect)
+    }
+}
+
+/** The page switch, when a part with one of these [codes] can show its page. */
+@Composable
+private fun PageOption(
+    pass: PassUiModel,
+    scan: CodeScan?,
+    codes: List<PassBarcodeSnapshot>,
+    selection: PartSelection,
+    onSelect: (PartSelection) -> Unit,
+) {
+    if (codes.any { pass.offeredPage(it, scan) != null }) {
+        IncludePageSwitch(pass.hasDocument, selection.includePage) { onSelect(selection.copy(includePage = it)) }
     }
 }
 
@@ -154,7 +166,7 @@ private fun scopeLabel(scope: PartScope): Int = when (scope) {
     PartScope.SEPARATE -> R.string.export_part_separate
 }
 
-/** Asks which tickets to give before a pass file is shared or saved. */
+/** Asks which tickets to give before a pass file is shared or saved. With a [code] the sheet offers only that code. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PartSheet(
@@ -163,8 +175,11 @@ internal fun PartSheet(
     codeScan: suspend (String) -> CodeScan?,
     onDismiss: () -> Unit,
     onConfirm: (List<PassPart>) -> Unit,
+    code: Int? = null,
 ) {
-    var selection by rememberSaveable { mutableStateOf(PartSelection()) }
+    var selection by rememberSaveable(code) {
+        mutableStateOf(if (code == null) PartSelection() else PartSelection(PartScope.CODE, code))
+    }
     val loaded = rememberCodeScan(pass, codeScan)
     val parts = pass.parts(selection, loaded.scan)
     ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -172,8 +187,16 @@ internal fun PartSheet(
             Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(start = 24.dp, end = 24.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(stringResource(R.string.export_section_tickets), style = MaterialTheme.typography.headlineSmall)
-            PartPicker(pass, loaded.scan, selection) { selection = it }
+            val single = code?.let(pass.codeSnapshots()::getOrNull)
+            Text(
+                if (single == null) stringResource(R.string.export_section_tickets) else codeLabel(code, single, pass, loaded.scan),
+                style = MaterialTheme.typography.headlineSmall,
+            )
+            if (single == null) {
+                PartPicker(pass, loaded.scan, selection) { selection = it }
+            } else {
+                PageOption(pass, loaded.scan, listOf(single), selection) { selection = it }
+            }
             if (selection.scope != PartScope.WHOLE) {
                 Text(
                     stringResource(R.string.export_part_unsigned),

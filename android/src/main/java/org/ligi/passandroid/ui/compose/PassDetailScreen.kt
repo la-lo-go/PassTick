@@ -539,7 +539,9 @@ internal fun PassDetailSectionList(
     }
     val codePager = rememberPagerState(pageCount = { held.size })
     val passCodes: @Composable () -> Unit = {
-        PassCodes(held, codePager, emphasized, codeViewOptions, onBarcodeHoldChanged, onBarcodePin)
+        PassCodes(held, codePager, emphasized, codeViewOptions, onBarcodeHoldChanged, onBarcodePin) {
+            onAction(PassDetailAction.ShareCode(it))
+        }
     }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
         visibleSections.forEach { section ->
@@ -641,6 +643,7 @@ private fun PassCodes(
     codeViewOptions: CodeViewOptions,
     onHoldChanged: (DisplayableCode?) -> Unit,
     onPin: (DisplayableCode) -> Unit,
+    onShare: (Int) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         when {
@@ -651,7 +654,7 @@ private fun PassCodes(
                 style = MaterialTheme.typography.titleMedium,
             )
             codes.size == 1 -> SinglePassCode(codes.first(), emphasized, codeViewOptions, onHoldChanged, onPin)
-            else -> BarcodePager(codes, pagerState, emphasized, codeViewOptions, onHoldChanged, onPin)
+            else -> BarcodePager(codes, pagerState, emphasized, codeViewOptions, onHoldChanged, onPin, onShare)
         }
     }
 }
@@ -795,6 +798,7 @@ private fun BarcodePager(
     options: CodeViewOptions,
     onHoldChanged: (DisplayableCode?) -> Unit,
     onPin: (DisplayableCode) -> Unit,
+    onShare: (Int) -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         val showArrows = codes.size > 1
@@ -832,16 +836,20 @@ private fun BarcodePager(
                     )
                 }
             }
-            Surface(
-                Modifier.padding(top = 8.dp, bottom = 4.dp),
-                shape = RoundedCornerShape(50),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-            ) {
-                Text(
-                    stringResource(R.string.pass_detail_code_page, pagerState.currentPage + 1, codes.size),
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceContainer) {
+                    Text(
+                        stringResource(R.string.pass_detail_code_page, pagerState.currentPage + 1, codes.size),
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+                IconButton(
+                    onClick = { onShare(pagerState.currentPage) },
+                    colors = IconButtonDefaults.iconButtonColors(contentColor = OnCodeAreaColor),
+                ) {
+                    Icon(Icons.Default.Share, stringResource(R.string.pass_detail_share_code, pagerState.currentPage + 1))
+                }
             }
         }
     }
