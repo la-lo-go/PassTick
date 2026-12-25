@@ -25,6 +25,17 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.min
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
@@ -45,6 +56,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import org.ligi.passandroid.R
+import org.ligi.passandroid.ui.state.DisplayableCode
 import org.ligi.passandroid.model.pass.PassBarCodeFormat
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -146,11 +159,12 @@ fun PassCodeImage(
     }
 }
 
+/** The enlarged codes of a pass. The first shown page is [initialCode]. */
 @Composable
 fun ExpandedPassCodeDialog(
-    format: PassBarCodeFormat,
-    message: String,
-    alternativeText: String?,
+    passName: String,
+    codes: List<DisplayableCode>,
+    initialCode: Int,
     options: CodeViewOptions,
     enhanceBrightness: Boolean,
     onDismiss: () -> Unit,
@@ -160,57 +174,90 @@ fun ExpandedPassCodeDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = true),
     ) {
-        Box(
+        BoxWithConstraints(
             Modifier.fillMaxSize()
                 .background(if (options.whiteSurround) Color.White else Color.Black.copy(alpha = 0.72f))
                 .clickable(onClick = onDismiss),
             contentAlignment = Alignment.Center,
         ) {
+            val landscape = maxWidth > maxHeight
             Surface(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).widthIn(max = 960.dp)
-                    .clickable {}
-                    .pointerInput(Unit) {
-                        awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false)
-                            do {
-                                val event = awaitPointerEvent()
-                                event.changes.forEach { it.consume() }
-                            } while (event.changes.any { it.pressed })
-                        }
-                    },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp).widthIn(max = 960.dp)
+                    // A tap on the card does not reach the background, which closes the dialog.
+                    .clickable {},
                 shape = RoundedCornerShape(32.dp),
                 color = Color.White,
                 contentColor = Color.Black,
             ) {
-                Column(
-                    Modifier.padding(20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    val aspectRatio = if (format.isQuadratic()) 1f else 2.6f
-                    val zoomState = rememberCodeZoomState()
-                    val baseAspect = aspectRatio / codeSizeStepFactor(options.sizeStep)
-                    BoxWithConstraints(
-                        Modifier.fillMaxWidth().aspectRatio(baseAspect / zoomState.layoutScale).pinchCodeSize(zoomState),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        ZoomedCode(
-                            format = format,
-                            message = message,
-                            options = options,
-                            baseHeightPx = (constraints.maxWidth / baseAspect).roundToInt(),
-                            zoomState = zoomState,
-                            contentDescription = "Expanded pass code",
-                            widthPx = constraints.maxWidth,
-                        )
-                    }
-                    alternativeText?.takeIf(String::isNotBlank)?.let { locator ->
-                        SelectionContainer {
-                            Text(locator, style = MaterialTheme.typography.headlineSmall, color = Color.Black)
+                HorizontalPager(rememberPagerState(initialCode) { codes.size }) { page ->
+                    val code = codes[page]
+                    val position = if (codes.size > 1) stringResource(R.string.pass_detail_code_page, page + 1, codes.size) else null
+                    // A tall code needs the height of a landscape window, so its texts go to the side.
+                    if (landscape && (code.format.isQuadratic() || options.rotateQuarterTurn)) {
+                        Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            ExpandedCode(code, options, Modifier.fillMaxHeight().aspectRatio(1f))
+                            Column(Modifier.weight(1f).padding(start = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ExpandedCodeHeader(passName, onDismiss)
+                                ExpandedCodeTexts(position, code.alternativeText)
+                            }
+                        }
+                    } else {
+                        Column(Modifier.fillMaxWidth().padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            ExpandedCodeHeader(passName, onDismiss)
+                            ExpandedCode(code, options, Modifier.weight(1f, fill = false).fillMaxWidth())
+                            ExpandedCodeTexts(position, code.alternativeText)
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ExpandedCodeHeader(passName: String, onDismiss: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            passName,
+            Modifier.weight(1f),
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, stringResource(R.string.pass_detail_close_code)) }
+    }
+}
+
+@Composable
+private fun ExpandedCodeTexts(position: String?, alternativeText: String?) {
+    Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        position?.let { Text(it, style = MaterialTheme.typography.labelLarge) }
+        alternativeText?.takeIf(String::isNotBlank)?.let { locator ->
+            SelectionContainer { Text(locator, style = MaterialTheme.typography.headlineSmall) }
+        }
+    }
+}
+
+/** The renderer adds the quiet zone, so the code can use the full width. */
+@Composable
+private fun ExpandedCode(code: DisplayableCode, options: CodeViewOptions, modifier: Modifier) {
+    BoxWithConstraints(modifier) {
+        val zoomState = rememberCodeZoomState()
+        val aspectRatio = if (code.format.isQuadratic()) 1f else 2.6f
+        val baseHeight = min(maxWidth / aspectRatio * codeSizeStepFactor(options.sizeStep), maxHeight)
+        Box(
+            Modifier.fillMaxWidth().height(min(baseHeight * zoomState.layoutScale, maxHeight)).pinchCodeSize(zoomState),
+            contentAlignment = Alignment.Center,
+        ) {
+            ZoomedCode(
+                format = code.format,
+                message = code.message,
+                options = options,
+                baseHeightPx = with(LocalDensity.current) { baseHeight.roundToPx() },
+                zoomState = zoomState,
+                contentDescription = "Expanded pass code",
+                widthPx = this@BoxWithConstraints.constraints.maxWidth,
+            )
         }
     }
 }

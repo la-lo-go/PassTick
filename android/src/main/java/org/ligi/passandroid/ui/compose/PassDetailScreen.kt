@@ -178,11 +178,12 @@ fun PassDetailScreen(
     LaunchedEffect(pass?.id) {
         if (pass != null && pass.hasDisplayableCode()) onAction(PassDetailAction.RecordUse)
     }
-    if (expandedCode != null) {
+    val codes = pass?.displayableCodes().orEmpty()
+    if (pass != null && expandedCode != null) {
         ExpandedPassCodeDialog(
-            format = expandedCode.format,
-            message = expandedCode.message,
-            alternativeText = expandedCode.alternativeText,
+            passName = pass.description,
+            codes = codes,
+            initialCode = codes.indexOf(expandedCode).coerceAtLeast(0),
             options = codeViewOptions,
             enhanceBrightness = enhanceCodeBrightness,
             onDismiss = {

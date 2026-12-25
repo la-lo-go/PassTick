@@ -73,6 +73,7 @@
     <string name="pass_detail_delete_note">Delete note</string>
     <string name="pass_detail_save_note">Save note</string>
     <string name="pass_detail_no_barcode">No barcode</string>
+    <string name="pass_detail_close_code">Close code</string>
     <string name="pass_detail_code_page">Code %1$d of %2$d</string>
     <string name="pass_detail_go_to_code">Go to code</string>
     <string name="pass_detail_code_highlights">Code highlights</string>
