@@ -78,7 +78,6 @@ import org.ligi.passandroid.ui.compose.offersParts
 import org.ligi.passandroid.ui.compose.rememberHomeListPosition
 import org.ligi.passandroid.ui.compose.toAppAction
 import org.ligi.passandroid.ui.state.AppAction
-import org.ligi.passandroid.ui.state.ImportReviewAction
 import org.ligi.passandroid.ui.state.MainViewModel
 import org.ligi.passandroid.ui.state.PROTECTED_PASSES_CATEGORY_ID
 import org.ligi.passandroid.ui.state.PassDetailAction
@@ -814,12 +813,7 @@ fun PassTickApp(
                     viewModel = viewModel,
                     activity = activity,
                     backStack = backStack,
-                    onBack = {
-                        if (backStack.lastOrNull() == AppDestination.ImportReview) {
-                            viewModel.onImportReviewAction(ImportReviewAction.Discard)
-                        }
-                        popBackStack()
-                    },
+                    onBack = { popBackStack() },
                     onOpenPass = { passId, replaceCurrent -> openPass(passId, replaceCurrent = replaceCurrent) },
                     onHomeAction = ::handleHomeAction,
                     onPassDetailAction = ::handlePassDetailAction,

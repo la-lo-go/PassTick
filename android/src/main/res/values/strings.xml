@@ -85,6 +85,8 @@
     <string name="pass_detail_share_pass">Share pass</string>
     <string name="pass_detail_in_calendar">In calendar</string>
     <string name="edit_pass_discard_changes">Discard changes</string>
+    <string name="edit_pass_discard_title">Discard this pass?</string>
+    <string name="edit_pass_discard_message">The new pass will not be saved.</string>
     <string name="edit_pass_creator">Creator</string>
     <string name="edit_pass_address_or_place">Address or place</string>
     <string name="edit_pass_add_location">Add location</string>

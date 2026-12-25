@@ -94,6 +94,7 @@ fun EditPassScreen(pass: PassUiModel?, initialDateField: PassDateField? = null, 
     val showPhoto = pass?.importSource in PhotoSources && draft.hasImage(pass, PassArtworkKind.STRIP)
     var issue by remember { mutableStateOf<PassDraftIssue?>(null) }
     var editorMenuOpen by remember { mutableStateOf(false) }
+    var discardConfirmationVisible by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -139,14 +140,21 @@ fun EditPassScreen(pass: PassUiModel?, initialDateField: PassDateField? = null, 
 
     fun closeEditor() = onAction(EditPassAction.Back)
 
-    BackHandler(onBack = if (pass == null) ::closeEditor else ::saveAndClose)
+    // An existing pass saves on the way out. A new pass would be lost, so the user decides.
+    fun leave() = when {
+        pass != null -> saveAndClose()
+        currentDraft() == emptyPassDraft() -> closeEditor()
+        else -> discardConfirmationVisible = true
+    }
+
+    BackHandler(onBack = ::leave)
     Scaffold(
         snackbarHost = { AppSnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(if (pass == null) R.string.edit_pass_new_pass else R.string.pass_detail_edit_pass)) },
                 navigationIcon = {
-                    IconButton(onClick = if (pass == null) ::closeEditor else ::saveAndClose) {
+                    IconButton(onClick = ::leave) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             stringResource(if (pass == null) R.string.edit_pass_discard_changes else R.string.edit_pass_save_and_go_back),
@@ -214,6 +222,17 @@ fun EditPassScreen(pass: PassUiModel?, initialDateField: PassDateField? = null, 
                         }
                     }
                 }
+    }
+    if (discardConfirmationVisible) {
+        DiscardConfirmationDialog(
+            title = R.string.edit_pass_discard_title,
+            message = R.string.edit_pass_discard_message,
+            onConfirm = {
+                discardConfirmationVisible = false
+                closeEditor()
+            },
+            onDismiss = { discardConfirmationVisible = false },
+        )
     }
     cropKind?.let { kind ->
         CropDialog(

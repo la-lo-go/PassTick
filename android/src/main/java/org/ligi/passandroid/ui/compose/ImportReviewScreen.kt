@@ -1,6 +1,7 @@
 package org.ligi.passandroid.ui.compose
 
 import android.graphics.BitmapFactory
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,7 +29,6 @@ import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Crop
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -44,7 +44,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -93,12 +92,17 @@ internal fun ImportReviewScreen(
     onAction: (ImportReviewAction) -> Unit,
 ) {
     var discardConfirmationVisible by remember { mutableStateOf(false) }
+    // The selected file is always lost, so each way out asks. A save that runs cannot be stopped.
+    fun requestDiscard() {
+        if (!state.isBusy) discardConfirmationVisible = true
+    }
+    BackHandler(onBack = ::requestDiscard)
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.import_review_title)) },
                 navigationIcon = {
-                    IconButton(onClick = { discardConfirmationVisible = true }) {
+                    IconButton(onClick = ::requestDiscard) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.import_review_discard))
                     }
                 },
@@ -110,7 +114,7 @@ internal fun ImportReviewScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 SmallFloatingActionButton(
-                    onClick = { if (!state.isBusy) discardConfirmationVisible = true },
+                    onClick = ::requestDiscard,
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     contentColor = MaterialTheme.colorScheme.onSurface,
                 ) {
@@ -145,6 +149,8 @@ internal fun ImportReviewScreen(
     }
     if (discardConfirmationVisible) {
         DiscardConfirmationDialog(
+            title = R.string.import_review_discard_title,
+            message = R.string.import_review_discard_message,
             onConfirm = {
                 discardConfirmationVisible = false
                 onAction(ImportReviewAction.Discard)
@@ -396,22 +402,3 @@ private fun PassBarCodeFormat.codeTypeLabel(): String = when (this) {
 
 private fun truncateCodeMessage(message: String): String =
     if (message.length > CodeTagMaxChars) message.take(CodeTagMaxChars) + "…" else message
-
-@Composable
-private fun DiscardConfirmationDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.import_review_discard_title)) },
-        text = { Text(stringResource(R.string.import_review_discard_message)) },
-        confirmButton = {
-            TextButton(onClick = onConfirm) {
-                Text(stringResource(R.string.import_review_discard))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.import_review_keep_editing))
-            }
-        },
-    )
-}
