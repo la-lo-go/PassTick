@@ -709,9 +709,7 @@ class FilePassRepository(
         pass.fields = update.fields.mapTo(mutableListOf()) {
             org.ligi.passandroid.model.pass.PassField(it.key, it.label, it.value, it.hidden, it.hint)
         }
-        pass.calendarTimespan = update.calendarTimeSpan?.let {
-            org.ligi.passandroid.model.pass.PassImpl.TimeSpan(from = it.from, to = it.to)
-        }
+        applyTimeSpan(pass, update.calendarTimeSpan)
         pass.locations = update.locations.map { location ->
             org.ligi.passandroid.model.pass.PassLocation().apply {
                 name = location.name
@@ -731,6 +729,16 @@ class FilePassRepository(
     }
 
     private fun writeArtwork(
+    /** A pass without an event time shows its validity in the editor, so the edit goes back to the validity. */
+    private fun applyTimeSpan(pass: PassImpl, edited: PassTimeSpanSnapshot?) {
+        val timeSpan = edited?.let { PassImpl.TimeSpan(from = it.from, to = it.to) }
+        val validity = pass.validTimespans.orEmpty().firstOrNull()
+        when {
+            pass.calendarTimespan != null || validity == null -> pass.calendarTimespan = timeSpan
+            timeSpan?.from != validity.from || timeSpan?.to != validity.to -> pass.validTimespans = listOfNotNull(timeSpan)
+        }
+    }
+
         id: String,
         updates: List<PassArtworkUpdate>,
         crops: Map<PassArtworkKind, NormalizedRect>,
