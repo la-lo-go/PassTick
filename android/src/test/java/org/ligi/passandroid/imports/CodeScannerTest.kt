@@ -69,17 +69,20 @@ class CodeScannerTest {
         while (top < 1000) {
             val scale = 2 + random.nextInt(5)
             for (left in 40 until 760 - 6 * scale step 6 * scale) {
-                val glyph = DIGITS[random.nextInt(DIGITS.size)]
-                for (y in 0 until 7 * scale) {
-                    for (x in 0 until 5 * scale) {
-                        val row = glyph.substring(y / scale * 2, y / scale * 2 + 2).toInt(16)
-                        if (row shr (4 - x / scale) and 1 == 1) page.pixels[(top + y) * page.width + left + x] = BLACK
-                    }
-                }
+                page.drawDigit(DIGITS[random.nextInt(DIGITS.size)], left, top, scale)
             }
             top += 11 * scale
         }
         return page
+    }
+
+    private fun PixelImage.drawDigit(glyph: String, left: Int, top: Int, scale: Int) {
+        for (y in 0 until 7 * scale) {
+            val row = glyph.substring(y / scale * 2, y / scale * 2 + 2).toInt(16)
+            for (x in 0 until 5 * scale) {
+                if (row shr (4 - x / scale) and 1 == 1) pixels[(top + y) * width + left + x] = BLACK
+            }
+        }
     }
 
     private fun bar(message: String, x: Int, y: Int, width: Int = 320, turn: Int = 0) =
