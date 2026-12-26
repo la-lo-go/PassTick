@@ -17,6 +17,18 @@ data class BoardingPassCode(
         runCatching { LocalDate.ofYearDay(year, dayOfYear) }.getOrNull()
     }
 
+    /** The texts that tell whose ticket or which flight this is. */
+    fun texts(): List<String> = listOfNotNull(
+        passenger,
+        // The code has the last name first. A person can write the first name first.
+        passenger.split('/').reversed().joinToString(" "),
+        bookingReference,
+        origin,
+        destination,
+        flight,
+        seat,
+    )
+
     companion object {
         private val FIRST_LEG = Regex(
             "^M[1-9](.{20})[E ]([A-Z0-9 ]{7})([A-Z]{3})([A-Z]{3})([A-Z0-9 ]{3})(\\d{4}[A-Z ])(\\d{3})[A-Z ]([0-9A-Z ]{4}).*",

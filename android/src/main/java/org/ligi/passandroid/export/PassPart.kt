@@ -1,5 +1,6 @@
 package org.ligi.passandroid.export
 
+import org.ligi.passandroid.imports.BoardingPassCode
 import org.ligi.passandroid.imports.CodeScan
 import org.ligi.passandroid.imports.LocatedCode
 import org.ligi.passandroid.model.pass.PassBarCodeFormat
@@ -105,7 +106,7 @@ private fun LocatedCode.isSame(code: PassBarcodeSnapshot) = format == code.forma
 private const val SHORT_TEXT_LENGTH = 3
 
 /**
- * True when [text] holds no message and no alternative text of a code in [outside]. Letter case and the characters
+ * True when [text] holds no message, no alternative text and no boarding pass data of a code in [outside]. Letter case and the characters
  * between letters and digits do not matter. A text that a code of the part ([own]) also has does not count, and a match
  * inside an exact own text does not count, for example TICKET-1 in TICKET-10.
  */
@@ -157,8 +158,10 @@ private fun String.occurrences(wanted: String): List<IntRange> {
     }.map { it - wanted.length + 1..it }
 }
 
+internal fun PassBarcodeSnapshot.boardingPass(): BoardingPassCode? = BoardingPassCode.parse(message.orEmpty())
+
 private fun List<PassBarcodeSnapshot>.texts(): Set<String> =
-    flatMap { listOfNotNull(it.message, it.alternativeText) }.map { it.trim().folded() }.filter(String::isNotEmpty).toSet()
+    flatMap { listOfNotNull(it.message, it.alternativeText) + it.boardingPass()?.texts().orEmpty() }.map { it.trim().folded() }.filter(String::isNotEmpty).toSet()
 
 /** Ignores the letter case and keeps the length, which [String.lowercase] does not always do. */
 private fun String.folded() = String(CharArray(length) { this[it].uppercaseChar().lowercaseChar() })

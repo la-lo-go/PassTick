@@ -10,10 +10,10 @@ import net.lingala.zip4j.ZipFile
 import org.ligi.passandroid.R
 import org.ligi.passandroid.export.PartPlan
 import org.ligi.passandroid.export.PassPart
+import org.ligi.passandroid.export.boardingPass
 import org.ligi.passandroid.export.exportBaseName
 import org.ligi.passandroid.export.isFreeOf
 import org.ligi.passandroid.export.namingDescription
-import org.ligi.passandroid.imports.BoardingPassCode
 import org.ligi.passandroid.imports.DocumentImportProcessor
 import org.ligi.passandroid.model.createPassMoshi
 import org.ligi.passandroid.model.pass.BarCode
@@ -75,9 +75,8 @@ internal fun partContent(source: PassSnapshot, plan: PartPlan, page: PartPage?, 
     }.orEmpty()
     val first = plan.codes.firstOrNull()
     val outside = source.barcodes.filterNot { it in plan.codes }
-    // The import stores the data of one boarding pass as fields, and the other passengers do not get it.
-    val otherPassengers = outside.boardingPassData() - plan.codes.boardingPassData()
-    fun isSafe(text: String) = text !in otherPassengers && isFreeOf(text, outside, plan.codes)
+    fun isSafe(text: String) = isFreeOf(text, outside, plan.codes)
+    val otherFlightDays = outside.flightDays() - plan.codes.flightDays()
     val pass = source.copy(
         id = UUID.randomUUID().toString(),
         barcodeFormat = first?.format,
@@ -93,14 +92,13 @@ internal fun partContent(source: PassSnapshot, plan: PartPlan, page: PartPage?, 
         description = source.description.takeIf(::isSafe).orEmpty(),
         fields = source.fields.filter { listOfNotNull(it.key, it.label, it.value, it.hint).all(::isSafe) },
         creator = source.creator?.takeIf(::isSafe),
+        calendarTimeSpan = source.calendarTimeSpan?.takeIf { it.from?.dayOfYear !in otherFlightDays },
         locations = source.locations.map { location -> location.copy(name = location.name?.takeIf(::isSafe)) },
     )
     return PartContent(pass, page)
 }
 
-private fun List<PassBarcodeSnapshot>.boardingPassData(): Set<String> = mapNotNull { BoardingPassCode.parse(it.message.orEmpty()) }
-    .flatMap { listOfNotNull(it.passenger, it.bookingReference, it.seat, it.flight) }
-    .toSet()
+private fun List<PassBarcodeSnapshot>.flightDays(): Set<Int> = mapNotNull { it.boardingPass()?.dayOfYear }.toSet()
 
 private val PassSnapshot.isImportedDocument: Boolean get() = importSource != null || hasDocument
 
@@ -124,6 +122,10 @@ internal fun writePartDirectory(directory: File, pass: PassImpl, content: PartCo
             lat = location.latitude
             lon = location.longitude
         }
+    }
+    if (part.calendarTimeSpan == null) {
+        pass.calendarTimespan = null
+        pass.validTimespans = emptyList()
     }
     pass.fields = part.fields.map { PassField(it.key, it.label, it.value, it.hidden, it.hint) }.toMutableList()
     pass.barCode = codes.firstOrNull()

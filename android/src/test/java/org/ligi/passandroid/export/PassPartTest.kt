@@ -217,4 +217,16 @@ class PassPartTest {
         assertThat(exportBaseName("..")).isEqualTo("pass")
         assertThat(exportBaseName(null)).isEqualTo("pass")
     }
+
+    @Test
+    fun aTextWithDataOfAnotherBoardingPassIsNotFree() {
+        val ana = PassBarcodeSnapshot(QR_CODE, "M1GARCIA LOPEZ/ANA    EK7PQ2M MADLHRIB 3166 073Y012A0045 100", null)
+        val luis = PassBarcodeSnapshot(QR_CODE, "M1PEREZ RUIZ/LUIS     EX4TR9Z BCNLHRVY 8020 075Y014C0046 100", null)
+
+        listOf("MAD → LHR · IB3166", "Booking K7PQ2M", "Flight of Ana Garcia Lopez", "GARCIA LOPEZ/ANA", "Seat 12A", "MAD")
+            .forEach { assertThat(isFreeOf(it, listOf(ana), listOf(luis))).describedAs(it).isFalse() }
+        listOf("BCN → LHR · VY8020", "Holidays", "PEREZ RUIZ/LUIS", "Madness", "Seat 112A")
+            .forEach { assertThat(isFreeOf(it, listOf(ana), listOf(luis))).describedAs(it).isTrue() }
+        assertThat(namingDescription("MAD → LHR · IB3166", listOf(ana, luis), PassPart.Code(1, QR_CODE, luis.message!!))).isEmpty()
+    }
 }

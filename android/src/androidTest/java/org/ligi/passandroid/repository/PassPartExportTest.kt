@@ -26,6 +26,7 @@ import org.ligi.passandroid.export.PassPart
 import org.ligi.passandroid.export.pageFor
 import org.ligi.passandroid.functions.APP
 import org.ligi.passandroid.imports.DocumentImportProcessor
+import org.ligi.passandroid.imports.ImportEdits
 import org.ligi.passandroid.imports.ImportSource
 import org.ligi.passandroid.injections.FixedPassListPassStore
 import org.ligi.passandroid.model.AndroidFileSystemPassStore
@@ -40,6 +41,8 @@ import org.ligi.passandroid.platform.PassImageExporter
 import org.ligi.passandroid.platform.createDownload
 import org.ligi.passandroid.platform.exportLabels
 import org.ligi.passandroid.ui.state.PassUiModel
+import org.threeten.bp.ZoneId
+import org.threeten.bp.ZonedDateTime
 import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -389,6 +392,39 @@ class PassPartExportTest {
     }
 
     @Test
+    fun aPartOfABoardingPassHasNoTitlePlaceOrDateOfAnotherFlight() {
+        val start = ZonedDateTime.of(2027, 3, 14, 8, 10, 0, 0, ZoneId.of("Europe/Madrid"))
+        val stored = stored("part-flight", listOf(BOARDING_PASSES[0], OTHER_FLIGHT), description = "MAD → LHR · IB3166") {
+            calendarTimespan = PassImpl.TimeSpan(from = start)
+            locations = listOf(PassLocation().apply { name = "MAD" })
+        }
+
+        val own = stored.export(stored.code(0)).readPass()
+        val other = stored.export(stored.code(1)).readPass()
+
+        assertThat(own.description).isEqualTo("MAD → LHR · IB3166")
+        assertThat(own.calendarTimespan?.from?.toInstant()).isEqualTo(start.toInstant())
+        assertThat(other.description).isNullOrEmpty()
+        assertThat(other.calendarTimespan).isNull()
+        assertThat(other.locations.mapNotNull { it.name }).isEmpty()
+    }
+
+    @Test
+    fun anImportStoresOnlyTheDataOfTheSelectedBoardingPass() {
+        val source = stored("import-selected", BOARDING_PASSES).apply { writeDocument(BOARDING_PASSES.map(::listOf)) }
+
+        val pass = runBlocking {
+            val uri = Uri.fromFile(File(source.directory, "source.pdf"))
+            val draft = source.repository.prepareDocumentImport(uri, ImportSource.PDF).getOrThrow()
+            assertThat(draft.detectedCodes.map { it.message }).containsExactlyElementsOf(BOARDING_PASSES)
+            val edits = ImportEdits(title = "Flight", accentColor = Color.BLUE, selectedCodeIndices = setOf(1))
+            source.repository.commitDocumentImport(draft, edits).getOrThrow()
+        }
+
+        assertThat(pass.fields.map { it.value }).containsExactly("IB3166", "14C", "PEREZ RUIZ/LUIS", "X4TR9Z")
+    }
+
+    @Test
     fun theWholePassExportIsThePassDirectory() {
         val stored = stored("part-whole", TICKETS)
         stored.writeDocument(TICKETS.map(::listOf))
@@ -517,6 +553,7 @@ class PassPartExportTest {
         const val PAGE_HEIGHT = 850
         const val CODE_SIZE = 240
         val TICKETS = listOf("ticket-one", "ticket-two", "ticket-three")
+        const val OTHER_FLIGHT = "M1PEREZ RUIZ/LUIS     EX4TR9Z BCNCDGVY 8020 075Y014C0046 100"
         val BOARDING_PASSES = listOf(
             "M1GARCIA LOPEZ/ANA    EK7PQ2M MADLHRIB 3166 073Y012A0045 100",
             "M1PEREZ RUIZ/LUIS     EX4TR9Z MADLHRIB 3166 073Y014C0046 100",
