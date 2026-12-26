@@ -26,6 +26,10 @@ import org.ligi.passandroid.model.comparator.PassSortOrder
 import org.ligi.passandroid.model.pass.PassBarCodeFormat
 import org.ligi.passandroid.model.pass.PassType
 import org.ligi.passandroid.imports.DetectedCode
+import org.ligi.passandroid.imports.DocumentDetails
+import org.threeten.bp.LocalDate
+import org.threeten.bp.LocalTime
+import org.threeten.bp.ZoneId
 import org.ligi.passandroid.imports.ImportDraft
 import org.ligi.passandroid.imports.ImportEdits
 import org.ligi.passandroid.imports.ImportSource
@@ -121,6 +125,38 @@ class MainViewModelTest {
         assertThat(edits.accentColor).isEqualTo(0xFF00AA00.toInt())
         assertThat(edits.selectedCodeIndices).isEmpty()
         assertThat(viewModel.uiState.value.importReview).isNull()
+    }
+
+    @Test
+    fun `details read from the document fill the review and reach the commit`() = runTest(dispatcher) {
+        val repository = FakePassRepository(emptyList())
+        repository.preparedDraft = documentDraft().copy(
+            details = DocumentDetails(
+                type = PassType.BOARDING,
+                date = LocalDate.of(2027, 3, 14),
+                time = LocalTime.of(8, 10),
+                place = "MAD",
+            ),
+        )
+        val viewModel = MainViewModel(repository, FakeSettingsRepository(), FakePlatformActions())
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect { } }
+        advanceUntilIdle()
+
+        viewModel.prepareDocumentImport(org.mockito.Mockito.mock(Uri::class.java), ImportSource.PDF)
+        advanceUntilIdle()
+        val review = requireNotNull(viewModel.uiState.value.importReview)
+        viewModel.onImportReviewAction(ImportReviewAction.SetPlace("Madrid T4"))
+        viewModel.onImportReviewAction(ImportReviewAction.Confirm)
+        advanceUntilIdle()
+
+        val start = ZonedDateTime.of(2027, 3, 14, 8, 10, 0, 0, ZoneId.systemDefault())
+        assertThat(review.type).isEqualTo(PassType.BOARDING)
+        assertThat(review.date).isEqualTo(start)
+        assertThat(review.place).isEqualTo("MAD")
+        val edits = requireNotNull(repository.committedEdits)
+        assertThat(edits.type).isEqualTo(PassType.BOARDING)
+        assertThat(edits.date).isEqualTo(start)
+        assertThat(edits.place).isEqualTo("Madrid T4")
     }
 
     @Test

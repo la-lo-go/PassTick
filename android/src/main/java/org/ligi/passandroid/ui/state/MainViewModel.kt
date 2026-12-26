@@ -31,6 +31,7 @@ import org.ligi.passandroid.imports.ImportEdits
 import org.ligi.passandroid.imports.ImportSource
 import org.ligi.passandroid.imports.NormalizedRect
 import org.ligi.passandroid.ui.compose.PassCodeLocations
+import org.ligi.passandroid.model.pass.PassType
 import org.ligi.passandroid.ui.compose.PassDocumentPages
 import org.ligi.passandroid.model.comparator.PassSortOrder
 import org.ligi.passandroid.repository.PassUpdate
@@ -402,6 +403,10 @@ class MainViewModel(
                         previewPng = draft.previewPng,
                         detectedCodes = draft.detectedCodes.map { DetectedCodeUiModel(it.format, it.message) },
                         selectedCodeIndices = draft.detectedCodes.indices.toSet(),
+                        type = draft.details.type ?: PassType.EVENT,
+                        date = draft.details.moment(ZoneId.systemDefault()),
+                        place = draft.details.place.orEmpty(),
+                        boardingPass = draft.details.boardingPass,
                     )
                 }
                 .onFailure { error ->
@@ -419,6 +424,9 @@ class MainViewModel(
             is ImportReviewAction.SetTitle -> importReview.value = review.copy(title = action.title)
             is ImportReviewAction.SetAccentColor -> importReview.value = review.copy(accentColor = action.color)
             is ImportReviewAction.SelectCode -> importReview.value = review.withToggledCode(action.index)
+            is ImportReviewAction.SetType -> importReview.value = review.copy(type = action.type)
+            is ImportReviewAction.SetDate -> importReview.value = review.copy(date = action.date)
+            is ImportReviewAction.SetPlace -> importReview.value = review.copy(place = action.place)
             ImportReviewAction.Rotate -> rotateImportPreview(review)
             is ImportReviewAction.SetCrop -> importReview.value = review.copy(crop = action.crop)
             is ImportReviewAction.SetCropEditing -> setImportReviewCropEditing(review, action.editing)
@@ -486,6 +494,9 @@ class MainViewModel(
                 rotationDegrees = review.rotationDegrees,
                 crop = review.crop,
                 selectedCodeIndices = review.selectedCodeIndices,
+                type = review.type,
+                date = review.date,
+                place = review.place,
             )
             passRepository.commitDocumentImport(draft, edits)
                 .onSuccess { imported ->

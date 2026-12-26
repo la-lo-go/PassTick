@@ -143,6 +143,7 @@ internal fun ImportReviewScreen(
         ) {
             Preview(state, onAction)
             TitleField(state, onAction)
+            ImportReviewDetails(state, onAction)
             AccentColorRow(state, onAction)
             CodeSection(state, onAction)
         }

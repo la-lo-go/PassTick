@@ -7,8 +7,11 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
+import android.graphics.pdf.PdfRendererPreV
 import android.net.Uri
+import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.ext.SdkExtensions
 import android.provider.MediaStore
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.get
@@ -29,6 +32,8 @@ object DocumentImportProcessor {
     private const val POINTS_PER_INCH = 72f
     /** Limits the memory of a print image. An A4 page at 200 dpi stays below it. */
     private const val PRINT_MAX_EDGE = 2400f
+    private const val MAX_TEXT_PAGES = 3
+    private const val PDF_TEXT_EXTENSION = 13
 
     private val DEFAULT_ACCENT_COLOR = 0xFF1A73E8.toInt()
 
@@ -233,6 +238,24 @@ object DocumentImportProcessor {
             PdfRenderer(descriptor).use { renderer -> renderer.pageCount }
         }
     }.getOrDefault(0)
+
+    /**
+     * The text layer of the first pages. It is empty for a scanned document, and on a device whose
+     * PDF module does not have the text API.
+     */
+    fun readPdfText(file: File): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return ""
+        if (SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) < PDF_TEXT_EXTENSION) return ""
+        return runCatching {
+            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
+                PdfRendererPreV(descriptor).use { renderer ->
+                    (0 until minOf(renderer.pageCount, MAX_TEXT_PAGES)).joinToString("\n") { index ->
+                        renderer.openPage(index).use { page -> page.textContents.joinToString("\n") { it.text } }
+                    }
+                }
+            }
+        }.getOrDefault("")
+    }
 
     fun renderPdfPage(file: File, pageIndex: Int, targetWidthPx: Int): Bitmap? =
         withPdfPage(file, pageIndex) { renderIntoBitmap(it, targetWidthPx) }
