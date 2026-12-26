@@ -52,7 +52,8 @@ internal object DocumentDates {
     private val DOTTED_DAY_MONTH = Regex("$WORD_START(\\d{1,2})\\.(\\d{1,2})\\.(?!\\d)")
     private val WEEKDAY_BEFORE = Regex("(\\p{L}{3,10})[.,]? *$")
 
-    private val CLOCK = Regex("(?<![\\d/.,:])(\\d{1,2})\\s?[:h]\\s?(\\d{2})(?![\\d:])(?:\\s*([ap])\\.?m\\b)?", RegexOption.IGNORE_CASE)
+    // Android reads "[:" as the start of a POSIX class, so the colon is not the first character of a set.
+    private val CLOCK = Regex("(?<![\\d/.,:])(\\d{1,2})\\s?[h:]\\s?(\\d{2})(?![\\d:])(?:\\s*([ap])\\.?m\\b)?", RegexOption.IGNORE_CASE)
     private val DOTTED_CLOCK = Regex("(?<![\\d/.,:])(\\d{1,2})\\.(\\d{2})\\s*(?:h|uhr)$WORD_END", RegexOption.IGNORE_CASE)
     private val HOUR_ONLY = Regex("(?<![\\d/.,:])(\\d{1,2})\\s*([ap])\\.?m\\b", RegexOption.IGNORE_CASE)
 
