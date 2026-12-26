@@ -505,7 +505,9 @@ class MainViewModel(
                     pendingImportDraft = null
                     importReview.value = null
                     message.value = strings.resolve(R.string.message_pass_imported)
-                    addCalendarEventsAfterImport(listOf(imported))
+                    // The pass is already saved, so a calendar failure is only a message.
+                    runCatching { addCalendarEventsAfterImport(listOf(imported)) }
+                        .onFailure { message.value = it.message ?: strings.resolve(R.string.message_operation_failed) }
                     highlightImported(listOf(imported.id))
                 }
                 .onFailure { error ->
