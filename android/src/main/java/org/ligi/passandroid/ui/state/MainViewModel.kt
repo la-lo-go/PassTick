@@ -22,6 +22,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.withContext
 import org.ligi.passandroid.platform.PlatformActions
 import org.ligi.passandroid.export.PassPart
+import org.ligi.passandroid.imports.BoardingPassCode
 import org.ligi.passandroid.imports.CodeScan
 import org.ligi.passandroid.repository.PassExportFormat
 import org.ligi.passandroid.R
@@ -30,6 +31,7 @@ import org.ligi.passandroid.imports.ImportDraft
 import org.ligi.passandroid.imports.ImportEdits
 import org.ligi.passandroid.imports.ImportSource
 import org.ligi.passandroid.imports.NormalizedRect
+import org.ligi.passandroid.imports.withBoardingPass
 import org.ligi.passandroid.ui.compose.PassCodeLocations
 import org.ligi.passandroid.model.pass.PassType
 import org.ligi.passandroid.ui.compose.PassDocumentPages
@@ -47,6 +49,7 @@ import org.ligi.passandroid.repository.PassCategoryRole
 import org.ligi.passandroid.repository.SettingsRepository
 import org.ligi.passandroid.functions.CalendarEvent
 import org.threeten.bp.Duration
+import org.threeten.bp.LocalDate
 import org.threeten.bp.LocalDateTime
 import org.threeten.bp.Instant
 import org.threeten.bp.ZoneId
@@ -407,6 +410,7 @@ class MainViewModel(
                         date = draft.details.moment(ZoneId.systemDefault()),
                         place = draft.details.place.orEmpty(),
                         boardingPass = draft.details.boardingPass,
+                        suggestedDetails = draft.details,
                     )
                 }
                 .onFailure { error ->
@@ -423,7 +427,7 @@ class MainViewModel(
         when (action) {
             is ImportReviewAction.SetTitle -> importReview.value = review.copy(title = action.title)
             is ImportReviewAction.SetAccentColor -> importReview.value = review.copy(accentColor = action.color)
-            is ImportReviewAction.SelectCode -> importReview.value = review.withToggledCode(action.index)
+            is ImportReviewAction.SelectCode -> importReview.value = review.withToggledCode(action.index).withSelectedBoardingPass()
             is ImportReviewAction.SetType -> importReview.value = review.copy(type = action.type)
             is ImportReviewAction.SetDate -> importReview.value = review.copy(date = action.date)
             is ImportReviewAction.SetPlace -> importReview.value = review.copy(place = action.place)
@@ -443,6 +447,22 @@ class MainViewModel(
             selectedCodeIndices + index
         }
         return copy(selectedCodeIndices = updated)
+    }
+
+    /** Follows the selected codes, but keeps each value that the user corrected. */
+    private fun ImportReviewUiState.withSelectedBoardingPass(): ImportReviewUiState {
+        val selected = selectedCodeIndices.sorted().mapNotNull(detectedCodes::getOrNull)
+            .firstNotNullOfOrNull { BoardingPassCode.parse(it.message) }
+        if (selected == null || selected == suggestedDetails.boardingPass) return copy(boardingPass = selected)
+        val zone = ZoneId.systemDefault()
+        val details = suggestedDetails.withBoardingPass(selected, LocalDate.now())
+        return copy(
+            boardingPass = selected,
+            suggestedDetails = details,
+            title = if (title == suggestedDetails.title) details.title.orEmpty() else title,
+            date = if (date == suggestedDetails.moment(zone)) details.moment(zone) else date,
+            place = if (place == suggestedDetails.place.orEmpty()) details.place.orEmpty() else place,
+        )
     }
 
     private fun setImportReviewCropEditing(review: ImportReviewUiState, editing: Boolean) {

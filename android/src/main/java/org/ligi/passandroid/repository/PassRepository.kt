@@ -34,6 +34,7 @@ import org.ligi.passandroid.imports.CodeScan
 import org.ligi.passandroid.imports.LocatedCode
 import org.ligi.passandroid.imports.NormalizedRect
 import org.ligi.passandroid.imports.expires
+import org.ligi.passandroid.imports.firstBoardingPass
 import org.ligi.passandroid.imports.readDocumentDetails
 import org.ligi.passandroid.model.PassStore
 import org.ligi.passandroid.model.PassBitmapDefinitions
@@ -399,12 +400,12 @@ class FilePassRepository(
                 val pass = org.ligi.passandroid.model.pass.PassImpl(UUID.randomUUID().toString()).apply {
                     description = edits.title.trim().ifBlank { draft.suggestedTitle }
                     accentColor = edits.accentColor
-                    applyDetails(draft.details.boardingPass, edits)
                     app = APP
                     importSource = draft.source
                     documentPageCount = draft.pageCount
                     val selectedCodes = edits.selectedCodeIndices.sorted()
                         .mapNotNull(draft.detectedCodes::getOrNull)
+                    applyDetails(selectedCodes.firstBoardingPass(), edits)
                     barCode = selectedCodes.firstOrNull()
                         ?.let { org.ligi.passandroid.model.pass.BarCode(it.format, it.message) }
                     barCodes = selectedCodes.drop(1).mapTo(mutableListOf()) {
@@ -728,7 +729,6 @@ class FilePassRepository(
         pass.barCodes = codes.drop(1).toMutableList()
     }
 
-    private fun writeArtwork(
     /** A pass without an event time shows its validity in the editor, so the edit goes back to the validity. */
     private fun applyTimeSpan(pass: PassImpl, edited: PassTimeSpanSnapshot?) {
         val timeSpan = edited?.let { PassImpl.TimeSpan(from = it.from, to = it.to) }
@@ -739,6 +739,7 @@ class FilePassRepository(
         }
     }
 
+    private fun writeArtwork(
         id: String,
         updates: List<PassArtworkUpdate>,
         crops: Map<PassArtworkKind, NormalizedRect>,

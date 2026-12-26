@@ -34,6 +34,7 @@ import org.ligi.passandroid.imports.ImportDraft
 import org.ligi.passandroid.imports.ImportEdits
 import org.ligi.passandroid.imports.ImportSource
 import org.ligi.passandroid.imports.NormalizedRect
+import org.ligi.passandroid.imports.readDocumentDetails
 import org.ligi.passandroid.platform.CalendarEventRef
 import org.ligi.passandroid.platform.PlatformActions
 import org.ligi.passandroid.platform.PlatformLocation
@@ -125,6 +126,62 @@ class MainViewModelTest {
         assertThat(edits.accentColor).isEqualTo(0xFF00AA00.toInt())
         assertThat(edits.selectedCodeIndices).isEmpty()
         assertThat(viewModel.uiState.value.importReview).isNull()
+    }
+
+    @Test
+    fun `a calendar failure keeps the import and shows a message`() = runTest(dispatcher) {
+        val repository = FakePassRepository(emptyList())
+        repository.preparedDraft = documentDraft().copy(details = DocumentDetails(date = LocalDate.of(2027, 3, 14)))
+        val settings = FakeSettingsRepository(AppSettings(offerCalendarAfterImport = true))
+        val viewModel = MainViewModel(repository, settings, FakePlatformActions())
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect { } }
+        advanceUntilIdle()
+
+        viewModel.prepareDocumentImport(org.mockito.Mockito.mock(Uri::class.java), ImportSource.PDF)
+        advanceUntilIdle()
+        viewModel.onImportReviewAction(ImportReviewAction.Confirm)
+        advanceUntilIdle()
+
+        assertThat(viewModel.uiState.value.importReview).isNull()
+        // The JVM has no Android Uri builder, so the calendar event itself fails here.
+        assertThat(viewModel.uiState.value.message).isNotNull()
+    }
+
+    @Test
+    fun `the review shows the details of the selected boarding pass`() = runTest(dispatcher) {
+        val first = "M1GARCIA LOPEZ/ANA    EK7PQ2M MADLHRIB 3166 073Y012A0045 100"
+        val second = "M1PEREZ RUIZ/LUIS     EX4TR9Z BCNCDGVY 8020 075Y014C0046 100"
+        val codes = listOf(first, second).map { DetectedCode(PassBarCodeFormat.AZTEC, it) }
+        val details = readDocumentDetails(codes, "", LocalDate.now())
+        val repository = FakePassRepository(emptyList())
+        repository.preparedDraft = documentDraft().copy(
+            suggestedTitle = requireNotNull(details.title),
+            detectedCodes = codes,
+            details = details,
+        )
+        val viewModel = MainViewModel(repository, FakeSettingsRepository(), FakePlatformActions())
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect { } }
+        advanceUntilIdle()
+        viewModel.prepareDocumentImport(org.mockito.Mockito.mock(Uri::class.java), ImportSource.PDF)
+        advanceUntilIdle()
+        fun toggle(index: Int): ImportReviewUiState {
+            viewModel.onImportReviewAction(ImportReviewAction.SelectCode(index))
+            advanceUntilIdle()
+            return requireNotNull(viewModel.uiState.value.importReview)
+        }
+
+        val withSecond = toggle(0)
+        assertThat(withSecond.boardingPass?.passenger).isEqualTo("PEREZ RUIZ/LUIS")
+        assertThat(withSecond.title).isEqualTo("BCN → CDG · VY8020")
+        assertThat(withSecond.place).isEqualTo("BCN")
+        assertThat(withSecond.date?.dayOfYear).isEqualTo(75)
+
+        assertThat(toggle(1).boardingPass).isNull()
+        viewModel.onImportReviewAction(ImportReviewAction.SetTitle("My flight"))
+        val withFirst = toggle(0)
+        assertThat(withFirst.boardingPass?.passenger).isEqualTo("GARCIA LOPEZ/ANA")
+        assertThat(withFirst.title).isEqualTo("My flight")
+        assertThat(withFirst.place).isEqualTo("MAD")
     }
 
     @Test
@@ -1106,7 +1163,9 @@ private class FakePassRepository(initial: List<PassSnapshot>) : PassRepository {
     }
     override suspend fun commitDocumentImport(draft: ImportDraft, edits: ImportEdits): Result<PassSnapshot> {
         committedEdits = edits
-        return Result.success(snapshot("imported", edits.title))
+        return Result.success(
+            snapshot("imported", edits.title).copy(calendarTimeSpan = edits.date?.let { PassTimeSpanSnapshot(it, null) }),
+        )
     }
     override fun codeScans(id: String) = kotlinx.coroutines.flow.emptyFlow<org.ligi.passandroid.imports.CodeScan>()
 

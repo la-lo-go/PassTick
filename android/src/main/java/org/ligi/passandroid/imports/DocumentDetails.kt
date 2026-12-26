@@ -31,14 +31,21 @@ val PassType.expires: Boolean get() = this == PassType.COUPON || this == PassTyp
 /** Combines the barcodes and the text of a document. The boarding pass code wins because its format is fixed. */
 fun readDocumentDetails(codes: List<DetectedCode>, text: String, today: LocalDate): DocumentDetails {
     val fromText = DocumentTextParser.parse(text, today)
-    val boardingPass = codes.firstNotNullOfOrNull { BoardingPassCode.parse(it.message) } ?: return fromText
+    val boardingPass = codes.firstBoardingPass() ?: return fromText
+    return fromText.withBoardingPass(boardingPass, today)
+}
+
+fun List<DetectedCode>.firstBoardingPass(): BoardingPassCode? = firstNotNullOfOrNull { BoardingPassCode.parse(it.message) }
+
+/** Replaces the data that a boarding pass code states. */
+fun DocumentDetails.withBoardingPass(boardingPass: BoardingPassCode, today: LocalDate): DocumentDetails {
     val date = boardingPass.date(today)
-    return fromText.copy(
+    return copy(
         title = "${boardingPass.origin} → ${boardingPass.destination} · ${boardingPass.flight}",
         type = PassType.BOARDING,
         date = date,
         // The code has no time. The text time is safe only when both sources agree on the day.
-        time = fromText.time.takeIf { fromText.date == date },
+        time = time.takeIf { this.date == date },
         place = boardingPass.origin,
         boardingPass = boardingPass,
     )

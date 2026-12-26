@@ -2,6 +2,7 @@ package org.ligi.passandroid.ui.state
 
 import android.net.Uri
 import org.ligi.passandroid.imports.BoardingPassCode
+import org.ligi.passandroid.imports.DocumentDetails
 import org.ligi.passandroid.imports.ImportSource
 import org.ligi.passandroid.imports.NormalizedRect
 import org.ligi.passandroid.model.comparator.PassSortOrder
@@ -72,6 +73,8 @@ data class ImportReviewUiState(
     val date: ZonedDateTime? = null,
     val place: String = "",
     val boardingPass: BoardingPassCode? = null,
+    /** The last details that the review suggested. A value that differs from them is a correction of the user. */
+    val suggestedDetails: DocumentDetails = DocumentDetails(),
     val rotationDegrees: Int = 0,
     val crop: NormalizedRect = NormalizedRect.Full,
     val cropEditing: Boolean = false,
