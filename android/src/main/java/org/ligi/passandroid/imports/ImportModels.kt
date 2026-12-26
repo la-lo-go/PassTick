@@ -1,6 +1,8 @@
 package org.ligi.passandroid.imports
 
 import org.ligi.passandroid.model.pass.PassBarCodeFormat
+import org.ligi.passandroid.model.pass.PassType
+import org.threeten.bp.ZonedDateTime
 
 enum class ImportSource { IMAGE, CAMERA, PDF }
 
@@ -18,6 +20,8 @@ data class NormalizedRect(
 
     fun isValid(): Boolean = width > 0.02f && height > 0.02f
 
+    fun isFullFrame(): Boolean = left <= 0.001f && top <= 0.001f && right >= 0.999f && bottom >= 0.999f
+
     companion object {
         val Full = NormalizedRect(0f, 0f, 1f, 1f)
     }
@@ -32,6 +36,7 @@ data class ImportDraft(
     val pageCount: Int,
     val previewPng: ByteArray,
     val detectedCodes: List<DetectedCode>,
+    val details: DocumentDetails = DocumentDetails(),
 )
 
 /** User changes applied when the staged import is committed. */
@@ -42,4 +47,8 @@ data class ImportEdits(
     val crop: NormalizedRect = NormalizedRect.Full,
     /** Indices of [ImportDraft.detectedCodes]; the first one becomes the primary code. */
     val selectedCodeIndices: Set<Int> = emptySet(),
+    val type: PassType = PassType.EVENT,
+    /** The end of the validity for a type that expires, the start of the event for the other types. */
+    val date: ZonedDateTime? = null,
+    val place: String = "",
 )

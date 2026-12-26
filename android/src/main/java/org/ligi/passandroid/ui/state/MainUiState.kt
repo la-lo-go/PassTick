@@ -1,6 +1,8 @@
 package org.ligi.passandroid.ui.state
 
 import android.net.Uri
+import org.ligi.passandroid.imports.BoardingPassCode
+import org.ligi.passandroid.imports.DocumentDetails
 import org.ligi.passandroid.imports.ImportSource
 import org.ligi.passandroid.imports.NormalizedRect
 import org.ligi.passandroid.model.comparator.PassSortOrder
@@ -9,12 +11,14 @@ import org.ligi.passandroid.model.pass.PassType
 import org.ligi.passandroid.repository.AppSettings
 import org.ligi.passandroid.repository.ColorStyle
 import org.ligi.passandroid.export.PassExportRequest
+import org.ligi.passandroid.export.PassPart
 import org.ligi.passandroid.repository.PassExportTemplate
 import org.ligi.passandroid.repository.PassImageExportOptions
 import org.ligi.passandroid.repository.PassDetailSection
 import org.ligi.passandroid.repository.HomeCardSection
 import org.ligi.passandroid.repository.ThemeMode
 import org.ligi.passandroid.repository.PassSnapshot
+import org.ligi.passandroid.repository.PassTimeSpanSnapshot
 import org.ligi.passandroid.repository.PassArtworkKind
 import org.ligi.passandroid.repository.DEFAULT_PASS_CATEGORY_ID
 import org.ligi.passandroid.repository.PassCategory
@@ -24,6 +28,16 @@ import org.ligi.passandroid.platform.PlatformLocation
 import org.threeten.bp.ZonedDateTime
 import org.ligi.passandroid.domain.timeline.PassTimeline
 import org.ligi.passandroid.navigation.passDeepLink
+
+/** Begin and end of the calendar event for a pass time span. A missing side gets the default length. */
+internal fun PassTimeSpanSnapshot.calendarMillis(): Pair<Long, Long>? {
+    val begin = from ?: to?.minusHours(DEFAULT_EVENT_LENGTH_IN_HOURS) ?: return null
+    val end = to ?: begin.plusHours(DEFAULT_EVENT_LENGTH_IN_HOURS)
+    return begin.toEpochSecond() * 1000 to end.toEpochSecond() * 1000
+}
+
+/** The calendar events that the user can move to the new pass time. */
+data class PendingCalendarUpdate(val eventIds: List<Long>, val beginTimeMillis: Long, val endTimeMillis: Long)
 
 data class PassFieldUiModel(
     val key: String?,
@@ -55,6 +69,12 @@ data class ImportReviewUiState(
     val displayPng: ByteArray = previewPng,
     val detectedCodes: List<DetectedCodeUiModel>,
     val selectedCodeIndices: Set<Int>,
+    val type: PassType = PassType.EVENT,
+    val date: ZonedDateTime? = null,
+    val place: String = "",
+    val boardingPass: BoardingPassCode? = null,
+    /** The last details that the review suggested. A value that differs from them is a correction of the user. */
+    val suggestedDetails: DocumentDetails = DocumentDetails(),
     val rotationDegrees: Int = 0,
     val crop: NormalizedRect = NormalizedRect.Full,
     val cropEditing: Boolean = false,
@@ -89,6 +109,7 @@ data class PassUiModel(
     val hasDocument: Boolean = false,
     val documentPageCount: Int = 0,
     val barcodes: List<PassBarcodeUiModel> = emptyList(),
+    val isAppMade: Boolean = false,
 ) {
     val isPinned: Boolean get() = isFavorite
 
@@ -106,13 +127,11 @@ data class PassUiModel(
             barcodeAlternativeText = pass.barcodeAlternativeText,
             fields = pass.fields.map { PassFieldUiModel(it.key, it.label, it.value, it.hidden, it.hint) },
             locations = pass.locations.map { PassLocationUiModel(it.name, it.latitude, it.longitude) },
-            calendarEvent = pass.calendarTimeSpan?.let { span ->
-                val from = span.from ?: span.to?.minusHours(DEFAULT_EVENT_LENGTH_IN_HOURS)
-                val to = span.to ?: span.from?.plusHours(DEFAULT_EVENT_LENGTH_IN_HOURS)
-                if (from == null || to == null) null else CalendarEvent(
+            calendarEvent = pass.calendarTimeSpan?.calendarMillis()?.let { (begin, end) ->
+                CalendarEvent(
                     title = pass.description,
-                    beginTimeMillis = from.toEpochSecond() * 1000,
-                    endTimeMillis = to.toEpochSecond() * 1000,
+                    beginTimeMillis = begin,
+                    endTimeMillis = end,
                     location = pass.locations.firstOrNull()?.name,
                     description = "Open pass: ${passDeepLink(pass.id)}",
                 )
@@ -131,6 +150,7 @@ data class PassUiModel(
             importSource = pass.importSource,
             hasDocument = pass.hasDocument,
             documentPageCount = pass.documentPageCount,
+            isAppMade = pass.isAppMade,
             barcodes = pass.barcodes.map { PassBarcodeUiModel(it.format, it.message, it.alternativeText) },
         )
 
@@ -213,6 +233,8 @@ data class PassDraft(
     val codes: List<PassCodeDraft> = emptyList(),
     val artworkUpdates: List<PassArtworkDraft> = emptyList(),
     val artworkRemovals: Set<PassArtworkKind> = emptySet(),
+    /** Crop per image, relative to the selected image or else the stored image. */
+    val artworkCrops: Map<PassArtworkKind, NormalizedRect> = emptyMap(),
     val calendarStart: String = "",
     val calendarEnd: String = "",
     val locations: List<PassLocationDraft> = emptyList(),
@@ -242,6 +264,9 @@ data class MainUiState(
     /** The passes of the last import, until the user interface shows them: one opens, several scroll into view. */
     val importFocus: ImportFocus? = null,
     val codePassPickerRows: List<CodePassPickerRow> = emptyList(),
+    val pendingCalendarUpdate: PendingCalendarUpdate? = null,
+    /** Changes after a calendar write, so that screens read the calendar again. */
+    val calendarRevision: Int = 0,
 )
 
 /** The passes of one finished import, in import order. */
@@ -251,13 +276,15 @@ sealed interface AppAction {
     data object ConsumeImportFocus : AppAction
     data class Import(val uri: Uri) : AppAction
     data class ImportFiles(val uris: List<Uri>) : AppAction
-    data class Export(val id: String, val destination: Uri) : AppAction
+    data class Export(val id: String, val destination: Uri, val part: PassPart = PassPart.Whole) : AppAction
     data class ExportArchive(val destination: Uri) : AppAction
     data class ImportArchive(val source: Uri) : AppAction
-    data class SharePass(val id: String) : AppAction
+    data class SharePass(val id: String, val parts: List<PassPart> = listOf(PassPart.Whole)) : AppAction
     data class ShareImage(val id: String, val request: PassExportRequest) : AppAction
     data class PrintImage(val id: String, val request: PassExportRequest) : AppAction
     data class AddToCalendar(val id: String) : AppAction
+    data object UpdateCalendarEvent : AppAction
+    data object KeepCalendarEvent : AppAction
     data class OpenLocation(val id: String, val locationIndex: Int) : AppAction
     data class OpenUrl(val url: String) : AppAction
     data class DeletePass(val id: String) : AppAction
@@ -294,6 +321,7 @@ sealed interface AppAction {
     data class SetCodeRotateQuarterTurn(val value: Boolean) : AppAction
     data class SetCodeKeepScreenOn(val value: Boolean) : AppAction
     data class SetCodePassId(val value: String?) : AppAction
+    data class SetShowCodeHighlights(val value: Boolean) : AppAction
     data class SetSortOrder(val value: PassSortOrder) : AppAction
     data class ReorderPass(val orderedVisibleIds: List<String>) : AppAction
     data class SetTagPinned(val id: String, val pinned: Boolean) : AppAction

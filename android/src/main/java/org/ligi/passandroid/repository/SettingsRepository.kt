@@ -217,6 +217,8 @@ data class AppSettings(
     val imageExport: PassExportSettings = PassExportSettings(),
     /** The pass pinned to the code widget and the Quick Settings tile. Null means automatic. */
     val codePassId: String? = null,
+    /** Marks the codes on the document of a pass. */
+    val showCodeHighlights: Boolean = true,
 ) {
     val notificationPolicySettings: NotificationPolicySettings get() = NotificationPolicySettings(
         accessWindowMinutes = notificationAccessWindowMinutes,
@@ -275,6 +277,7 @@ interface SettingsRepository {
     suspend fun setImageExportTemplate(value: PassExportTemplate)
     suspend fun setImageExportOptions(template: PassExportTemplate, value: PassImageExportOptions)
     suspend fun setCodePassId(value: String?)
+    suspend fun setShowCodeHighlights(value: Boolean)
 }
 
 private val Context.settingsDataStore by preferencesDataStore(name = "app_settings")
@@ -365,6 +368,7 @@ class DataStoreSettingsRepository(private val context: Context) : SettingsReposi
                 },
             ),
             codePassId = preferences[CODE_PASS_ID],
+            showCodeHighlights = preferences[SHOW_CODE_HIGHLIGHTS] ?: true,
         )
     }
 
@@ -570,6 +574,8 @@ class DataStoreSettingsRepository(private val context: Context) : SettingsReposi
         }
     }
 
+    override suspend fun setShowCodeHighlights(value: Boolean) = update(SHOW_CODE_HIGHLIGHTS, value)
+
     private suspend fun <T> update(key: androidx.datastore.preferences.core.Preferences.Key<T>, value: T) {
         context.settingsDataStore.edit { it[key] = value }
     }
@@ -639,6 +645,7 @@ class DataStoreSettingsRepository(private val context: Context) : SettingsReposi
             )
         }
         val CODE_PASS_ID = stringPreferencesKey("code_pass_id")
+        val SHOW_CODE_HIGHLIGHTS = booleanPreferencesKey("show_code_highlights")
     }
 }
 

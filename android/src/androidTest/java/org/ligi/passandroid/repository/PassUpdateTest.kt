@@ -64,6 +64,20 @@ class PassUpdateTest {
     }
 
     @Test
+    fun updateCorrectsAndClearsTheEndOfTheValidity() {
+        val wrong = ZonedDateTime.of(2020, 1, 1, 23, 59, 0, 0, ZoneId.of("Europe/Madrid"))
+        val pass = PassImpl("update-validity").apply { validTimespans = listOf(PassImpl.TimeSpan(to = wrong)) }
+        val coupon = basicUpdate().copy(type = PassType.COUPON)
+
+        update(pass, "update-validity", coupon.copy(calendarTimeSpan = PassTimeSpanSnapshot(null, wrong.plusYears(9))))
+        assertThat(pass.validTimespans.map { it.to }).containsExactly(wrong.plusYears(9))
+        assertThat(pass.calendarTimespan).isNull()
+
+        update(pass, "update-validity", coupon)
+        assertThat(pass.validTimespans).isEmpty()
+    }
+
+    @Test
     fun updateKeepsEveryCodeInOrder() {
         val pass = PassImpl("update-codes")
 

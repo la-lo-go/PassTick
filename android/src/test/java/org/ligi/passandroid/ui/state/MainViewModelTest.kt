@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -19,15 +20,22 @@ import org.assertj.core.api.Assertions.assertThat
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
+import org.mockito.Mockito
 import org.ligi.passandroid.R
 import org.ligi.passandroid.model.comparator.PassSortOrder
 import org.ligi.passandroid.model.pass.PassBarCodeFormat
 import org.ligi.passandroid.model.pass.PassType
 import org.ligi.passandroid.imports.DetectedCode
+import org.ligi.passandroid.imports.DocumentDetails
+import org.threeten.bp.LocalDate
+import org.threeten.bp.LocalTime
+import org.threeten.bp.ZoneId
 import org.ligi.passandroid.imports.ImportDraft
 import org.ligi.passandroid.imports.ImportEdits
 import org.ligi.passandroid.imports.ImportSource
 import org.ligi.passandroid.imports.NormalizedRect
+import org.ligi.passandroid.imports.readDocumentDetails
+import org.ligi.passandroid.platform.CalendarEventRef
 import org.ligi.passandroid.platform.PlatformActions
 import org.ligi.passandroid.platform.PlatformLocation
 import org.ligi.passandroid.functions.CalendarEvent
@@ -44,6 +52,7 @@ import org.ligi.passandroid.repository.ThemeMode
 import org.ligi.passandroid.repository.PassCategory
 import org.ligi.passandroid.repository.PassCategoryRole
 import org.ligi.passandroid.export.PassExportRequest
+import org.ligi.passandroid.export.PassPart
 import org.ligi.passandroid.repository.PassExportTemplate
 import org.ligi.passandroid.repository.PassImageExportOptions
 import org.threeten.bp.ZonedDateTime
@@ -117,6 +126,94 @@ class MainViewModelTest {
         assertThat(edits.accentColor).isEqualTo(0xFF00AA00.toInt())
         assertThat(edits.selectedCodeIndices).isEmpty()
         assertThat(viewModel.uiState.value.importReview).isNull()
+    }
+
+    @Test
+    fun `a calendar failure keeps the import and shows a message`() = runTest(dispatcher) {
+        val repository = FakePassRepository(emptyList())
+        repository.preparedDraft = documentDraft().copy(details = DocumentDetails(date = LocalDate.of(2027, 3, 14)))
+        val settings = FakeSettingsRepository(AppSettings(offerCalendarAfterImport = true))
+        val viewModel = MainViewModel(repository, settings, FakePlatformActions())
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect { } }
+        advanceUntilIdle()
+
+        viewModel.prepareDocumentImport(org.mockito.Mockito.mock(Uri::class.java), ImportSource.PDF)
+        advanceUntilIdle()
+        viewModel.onImportReviewAction(ImportReviewAction.Confirm)
+        advanceUntilIdle()
+
+        assertThat(viewModel.uiState.value.importReview).isNull()
+        // The JVM has no Android Uri builder, so the calendar event itself fails here.
+        assertThat(viewModel.uiState.value.message).isNotNull()
+    }
+
+    @Test
+    fun `the review shows the details of the selected boarding pass`() = runTest(dispatcher) {
+        val first = "M1GARCIA LOPEZ/ANA    EK7PQ2M MADLHRIB 3166 073Y012A0045 100"
+        val second = "M1PEREZ RUIZ/LUIS     EX4TR9Z BCNCDGVY 8020 075Y014C0046 100"
+        val codes = listOf(first, second).map { DetectedCode(PassBarCodeFormat.AZTEC, it) }
+        val details = readDocumentDetails(codes, "", LocalDate.now())
+        val repository = FakePassRepository(emptyList())
+        repository.preparedDraft = documentDraft().copy(
+            suggestedTitle = requireNotNull(details.title),
+            detectedCodes = codes,
+            details = details,
+        )
+        val viewModel = MainViewModel(repository, FakeSettingsRepository(), FakePlatformActions())
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect { } }
+        advanceUntilIdle()
+        viewModel.prepareDocumentImport(org.mockito.Mockito.mock(Uri::class.java), ImportSource.PDF)
+        advanceUntilIdle()
+        fun toggle(index: Int): ImportReviewUiState {
+            viewModel.onImportReviewAction(ImportReviewAction.SelectCode(index))
+            advanceUntilIdle()
+            return requireNotNull(viewModel.uiState.value.importReview)
+        }
+
+        val withSecond = toggle(0)
+        assertThat(withSecond.boardingPass?.passenger).isEqualTo("PEREZ RUIZ/LUIS")
+        assertThat(withSecond.title).isEqualTo("BCN → CDG · VY8020")
+        assertThat(withSecond.place).isEqualTo("BCN")
+        assertThat(withSecond.date?.dayOfYear).isEqualTo(75)
+
+        assertThat(toggle(1).boardingPass).isNull()
+        viewModel.onImportReviewAction(ImportReviewAction.SetTitle("My flight"))
+        val withFirst = toggle(0)
+        assertThat(withFirst.boardingPass?.passenger).isEqualTo("GARCIA LOPEZ/ANA")
+        assertThat(withFirst.title).isEqualTo("My flight")
+        assertThat(withFirst.place).isEqualTo("MAD")
+    }
+
+    @Test
+    fun `details read from the document fill the review and reach the commit`() = runTest(dispatcher) {
+        val repository = FakePassRepository(emptyList())
+        repository.preparedDraft = documentDraft().copy(
+            details = DocumentDetails(
+                type = PassType.BOARDING,
+                date = LocalDate.of(2027, 3, 14),
+                time = LocalTime.of(8, 10),
+                place = "MAD",
+            ),
+        )
+        val viewModel = MainViewModel(repository, FakeSettingsRepository(), FakePlatformActions())
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect { } }
+        advanceUntilIdle()
+
+        viewModel.prepareDocumentImport(org.mockito.Mockito.mock(Uri::class.java), ImportSource.PDF)
+        advanceUntilIdle()
+        val review = requireNotNull(viewModel.uiState.value.importReview)
+        viewModel.onImportReviewAction(ImportReviewAction.SetPlace("Madrid T4"))
+        viewModel.onImportReviewAction(ImportReviewAction.Confirm)
+        advanceUntilIdle()
+
+        val start = ZonedDateTime.of(2027, 3, 14, 8, 10, 0, 0, ZoneId.systemDefault())
+        assertThat(review.type).isEqualTo(PassType.BOARDING)
+        assertThat(review.date).isEqualTo(start)
+        assertThat(review.place).isEqualTo("MAD")
+        val edits = requireNotNull(repository.committedEdits)
+        assertThat(edits.type).isEqualTo(PassType.BOARDING)
+        assertThat(edits.date).isEqualTo(start)
+        assertThat(edits.place).isEqualTo("Madrid T4")
     }
 
     @Test
@@ -844,7 +941,133 @@ class MainViewModelTest {
         assertThat(platformActions.shares).containsExactly(shareUri to "application/vnd.espass-espass+zip")
     }
 
+    @Test
+    fun `a changed start, end, or date asks to update the calendar event`() = runTest(dispatcher) {
+        listOf(
+            "2030-05-01T09:00:00Z" to "2030-05-01T12:00:00Z",
+            "2030-05-01T10:00:00Z" to "2030-05-01T13:00:00Z",
+            "2030-06-02T10:00:00Z" to "2030-06-02T12:00:00Z",
+        ).forEach { (start, end) ->
+            val pending = saveDates(start, end, FakePlatformActions(storedEvent())).pendingCalendarUpdate
+
+            assertThat(pending).describedAs("%s - %s", start, end)
+                .isEqualTo(PendingCalendarUpdate(listOf(7L), millis(start), millis(end)))
+        }
+    }
+
+    @Test
+    fun `a save with the same instants asks nothing`() = runTest(dispatcher) {
+        val state = saveDates("2030-05-01T12:00:00+02:00", "2030-05-01T14:00:00+02:00", FakePlatformActions(storedEvent()))
+
+        assertThat(state.pendingCalendarUpdate).isNull()
+    }
+
+    @Test
+    fun `removal of the date asks nothing`() = runTest(dispatcher) {
+        assertThat(saveDates("", "", FakePlatformActions(storedEvent())).pendingCalendarUpdate).isNull()
+    }
+
+    @Test
+    fun `a changed date without a calendar event asks nothing`() = runTest(dispatcher) {
+        val state = saveDates("2030-06-02T10:00:00Z", "2030-06-02T12:00:00Z", FakePlatformActions())
+
+        assertThat(state.pendingCalendarUpdate).isNull()
+    }
+
+    @Test
+    fun `an event that already has the new times asks nothing`() = runTest(dispatcher) {
+        val event = CalendarEventRef(7, millis("2030-06-02T10:00:00Z"), millis("2030-06-02T12:00:00Z"))
+
+        val state = saveDates("2030-06-02T10:00:00Z", "2030-06-02T12:00:00Z", FakePlatformActions(event))
+
+        assertThat(state.pendingCalendarUpdate).isNull()
+    }
+
+    @Test
+    fun `a failed calendar search keeps the saved message`() = runTest(dispatcher) {
+        val platform = FakePlatformActions().apply { findError = SecurityException("denied") }
+
+        val state = saveDates("2030-06-02T10:00:00Z", "2030-06-02T12:00:00Z", platform)
+
+        assertThat(state.message).isEqualTo("string-${R.string.message_pass_saved}")
+        assertThat(state.pendingCalendarUpdate).isNull()
+    }
+
+    @Test
+    fun `update moves the event and refreshes the calendar state`() = runTest(dispatcher) {
+        val platform = FakePlatformActions(storedEvent())
+
+        val state = saveDates("2030-06-02T10:00:00Z", "2030-06-02T12:00:00Z", platform, AppAction.UpdateCalendarEvent)
+
+        assertThat(platform.calendarUpdates).containsExactly(
+            PendingCalendarUpdate(listOf(7L), millis("2030-06-02T10:00:00Z"), millis("2030-06-02T12:00:00Z")),
+        )
+        assertThat(state.pendingCalendarUpdate).isNull()
+        assertThat(state.calendarRevision).isEqualTo(1)
+        assertThat(state.message).isEqualTo("string-${R.string.message_calendar_event_updated}")
+    }
+
+    @Test
+    fun `keep as is leaves the calendar unchanged`() = runTest(dispatcher) {
+        val platform = FakePlatformActions(storedEvent())
+
+        val state = saveDates("2030-06-02T10:00:00Z", "2030-06-02T12:00:00Z", platform, AppAction.KeepCalendarEvent)
+
+        assertThat(platform.calendarUpdates).isEmpty()
+        assertThat(state.pendingCalendarUpdate).isNull()
+    }
+
+    @Test
+    fun `a failed calendar update shows a message`() = runTest(dispatcher) {
+        val platform = FakePlatformActions(storedEvent()).apply { updateSucceeds = false }
+
+        val state = saveDates("2030-06-02T10:00:00Z", "2030-06-02T12:00:00Z", platform, AppAction.UpdateCalendarEvent)
+
+        assertThat(state.message).isEqualTo("string-${R.string.message_calendar_event_update_failed}")
+        assertThat(state.calendarRevision).isEqualTo(1)
+    }
+
+    /** Saves the dates on a pass from 2030-05-01 10:00 to 12:00 UTC, then runs the answer to the question. */
+    private fun TestScope.saveDates(
+        start: String,
+        end: String,
+        platform: FakePlatformActions,
+        answer: AppAction? = null,
+    ): MainUiState {
+        // The pass mapping builds a deep link, and the Android stub of Uri.Builder returns null.
+        val uriBuilders = Mockito.mockConstruction(
+            Uri.Builder::class.java,
+            Mockito.withSettings().defaultAnswer {
+                if (it.method.returnType == Uri.Builder::class.java) it.mock else Mockito.mock(Uri::class.java)
+            },
+        )
+        return uriBuilders.use {
+            val repository = FakePassRepository(
+                listOf(snapshot("pass-1", "Show", calendarTimeSpan = span("2030-05-01T10:00:00Z", "2030-05-01T12:00:00Z"))),
+            )
+            val viewModel = MainViewModel(
+                repository,
+                FakeSettingsRepository(),
+                platform,
+                strings = testStrings(),
+                calendarDispatcher = dispatcher,
+            )
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.collect { } }
+            advanceUntilIdle()
+            val draft = createdDraft().copy(description = "Renamed", calendarStart = start, calendarEnd = end)
+            viewModel.onAction(AppAction.SavePass("pass-1", draft))
+            advanceUntilIdle()
+            answer?.let(viewModel::onAction)
+            advanceUntilIdle()
+            viewModel.uiState.value
+        }
+    }
+
 }
+
+private fun millis(instant: String) = ZonedDateTime.parse(instant).toEpochSecond() * 1000
+
+private fun storedEvent() = CalendarEventRef(7, millis("2030-05-01T10:00:00Z"), millis("2030-05-01T12:00:00Z"))
 
 private fun snapshot(
     id: String,
@@ -940,8 +1163,14 @@ private class FakePassRepository(initial: List<PassSnapshot>) : PassRepository {
     }
     override suspend fun commitDocumentImport(draft: ImportDraft, edits: ImportEdits): Result<PassSnapshot> {
         committedEdits = edits
-        return Result.success(snapshot("imported", edits.title))
+        return Result.success(
+            snapshot("imported", edits.title).copy(calendarTimeSpan = edits.date?.let { PassTimeSpanSnapshot(it, null) }),
+        )
     }
+    override fun codeScans(id: String) = kotlinx.coroutines.flow.emptyFlow<org.ligi.passandroid.imports.CodeScan>()
+
+    override suspend fun locateCodes(id: String) =
+        Result.success(org.ligi.passandroid.imports.CodeScan(emptyList(), emptySet()))
     override suspend fun discardDocumentImport(draftId: String) {
         discardedDraftIds += draftId
     }
@@ -1015,7 +1244,7 @@ private class FakePassRepository(initial: List<PassSnapshot>) : PassRepository {
         trashed.value = trashed.value.filterNot { it.id == id }
         return true
     }
-    override suspend fun export(id: String, destination: Uri): Result<Unit> {
+    override suspend fun export(id: String, destination: Uri, part: PassPart): Result<Unit> {
         exports += id to destination
         return Result.success(Unit)
     }
@@ -1027,26 +1256,41 @@ private class FakePassRepository(initial: List<PassSnapshot>) : PassRepository {
         importedArchives += source
         return Result.success(archiveRestoreSummary)
     }
-    override suspend fun prepareShare(id: String): Result<Uri> =
+    override suspend fun passPart(id: String, part: PassPart) = Result.success(snapshot("$id-$part", part.toString()))
+    override suspend fun prepareShare(id: String, part: PassPart): Result<Uri> =
         shareUri?.let { Result.success(it) } ?: Result.failure<Uri>(UnsupportedOperationException())
 }
 
-private class FakePlatformActions : PlatformActions {
+private class FakePlatformActions(private vararg val events: CalendarEventRef) : PlatformActions {
     val shares = mutableListOf<Pair<Uri, String>>()
+    val calendarUpdates = mutableListOf<PendingCalendarUpdate>()
+    var findError: Exception? = null
+    var updateSucceeds = true
+    override fun findCalendarEvents(passId: String): List<CalendarEventRef> {
+        findError?.let { throw it }
+        return events.toList()
+    }
+    override fun updateCalendarEvents(eventIds: List<Long>, beginTimeMillis: Long, endTimeMillis: Long): Boolean {
+        calendarUpdates += PendingCalendarUpdate(eventIds, beginTimeMillis, endTimeMillis)
+        return updateSucceeds
+    }
     override fun addToCalendar(event: CalendarEvent) = Unit
     override fun addToCalendarAutomatically(event: CalendarEvent) = true
-    override fun share(uri: Uri, mimeType: String) {
-        shares += uri to mimeType
+    override fun share(uris: List<Uri>, mimeType: String) {
+        uris.forEach { shares += it to mimeType }
     }
     override fun printDocument(jobName: String, pdf: java.io.File) = Unit
     override fun openLocation(location: PlatformLocation) = Unit
     override fun openUrl(url: String) = Unit
-    override fun exportFile(pass: PassUiModel, request: PassExportRequest) = java.io.File("unused")
-    override fun shareExport(pass: PassUiModel, request: PassExportRequest) = Unit
+    override fun exportFile(passes: List<PassUiModel>, request: PassExportRequest) = java.io.File("unused")
+    override fun shareExport(parts: Map<PassPart, PassUiModel>, request: PassExportRequest) = Unit
 }
 
 private class FakeSettingsRepository(initial: AppSettings = AppSettings()) : SettingsRepository {
     override val settings = MutableStateFlow(initial)
+    override suspend fun setShowCodeHighlights(value: Boolean) {
+        settings.value = settings.value.copy(showCodeHighlights = value)
+    }
     var savedReminderActions: Map<String, Set<org.ligi.passandroid.reminder.NotificationAction>> = emptyMap()
     override suspend fun setThemeMode(value: ThemeMode) = Unit
     override suspend fun setAmoledBlackBackground(value: Boolean) = Unit

@@ -29,12 +29,19 @@ data class PassEvent(
     val endsAt: Instant,
     val location: String?,
     val temporalState: EventTemporalState,
+    /** The zone of the pass. Home and the ticket show the times in this zone. */
+    val zoneId: ZoneId,
+    /** True when the pass has no start. Then [startsAt] is only an estimate for reminders. */
+    val isEndOnly: Boolean = false,
     val latitude: Double? = null,
     val longitude: Double? = null,
     val hasBarcode: Boolean = false,
     val isProtected: Boolean = false,
     val expiresAt: Instant? = null,
-)
+) {
+    /** The time that the pass itself gives: its start, or its end when it has no start. */
+    val shownAt: ZonedDateTime get() = (if (isEndOnly) endsAt else startsAt).atZone(zoneId)
+}
 
 /**
  * A pass expires when its validity end is in the past. The exact end instant is not expired yet.
@@ -71,15 +78,13 @@ fun buildPassTimeline(
     now: Instant,
     zoneId: ZoneId,
 ): PassTimeline {
-    val today = now.atZone(zoneId).toLocalDate()
-    val todayStart = today.atStartOfDay(zoneId).toInstant()
-    val tomorrowStart = today.plusDays(1).atStartOfDay(zoneId).toInstant()
-    val events = passes.mapNotNull { pass ->
-        pass.toEvent(todayStart, tomorrowStart)
-    }.sortedWith(compareBy(PassEvent::startsAt, PassEvent::endsAt, PassEvent::id))
+    val events = passes.mapNotNull { pass -> pass.toEvent(now) }
+        .sortedWith(compareBy({ it.shownAt.toInstant() }, PassEvent::endsAt, PassEvent::id))
 
+    // Two zones can put a later event on an earlier date, so the dates need their own order.
     val days = events
-        .groupBy { it.startsAt.atZone(zoneId).toLocalDate() }
+        .groupBy { it.shownAt.toLocalDate() }
+        .toSortedMap()
         .map { (date, dayEvents) -> TimelineDay(date, dayEvents.toList()) }
 
     return PassTimeline(
@@ -91,15 +96,16 @@ fun buildPassTimeline(
     )
 }
 
-private fun PassSnapshot.toEvent(todayStart: Instant, tomorrowStart: Instant): PassEvent? {
+private fun PassSnapshot.toEvent(now: Instant): PassEvent? {
     val span = normalizedTimeSpan() ?: return null
-    val startInstant = span.startsAt
-    val endInstant = span.endsAt
+    val from = calendarTimeSpan?.from
+    val shownDate = from ?: calendarTimeSpan?.to ?: return null
+    val today = now.atZone(shownDate.zone).toLocalDate()
     val eventLocation = locations.firstOrNull { !it.name.isNullOrBlank() } ?: locations.firstOrNull()
-    // The start date defines the day of an event. An event that ends today is still a today event.
+    // The start date defines the day of an event, in the zone of the pass as on Home.
     val temporalState = when {
-        startInstant.isBefore(todayStart) -> EventTemporalState.PAST
-        !startInstant.isBefore(tomorrowStart) -> EventTemporalState.UPCOMING
+        shownDate.toLocalDate().isBefore(today) -> EventTemporalState.PAST
+        shownDate.toLocalDate().isAfter(today) -> EventTemporalState.UPCOMING
         else -> EventTemporalState.TODAY
     }
 
@@ -107,10 +113,12 @@ private fun PassSnapshot.toEvent(todayStart: Instant, tomorrowStart: Instant): P
         id = "pass:$id:event",
         pass = PassDeepLinkData(id),
         title = description,
-        startsAt = startInstant,
-        endsAt = endInstant,
+        startsAt = span.startsAt,
+        endsAt = span.endsAt,
         location = eventLocation?.name?.takeIf(String::isNotBlank),
         temporalState = temporalState,
+        zoneId = shownDate.zone,
+        isEndOnly = from == null,
         latitude = eventLocation?.latitude,
         longitude = eventLocation?.longitude,
         hasBarcode = barcodeFormat != null && !barcodeMessage.isNullOrBlank(),

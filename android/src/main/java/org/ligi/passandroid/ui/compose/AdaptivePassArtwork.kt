@@ -49,6 +49,19 @@ internal fun AdaptivePassArtwork(
     context: PassArtworkContext = PassArtworkContext.DEFAULT,
 ) {
     val bitmap = remember(bytes) { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) } ?: return
+    AdaptivePassArtwork(bitmap, kind, accentColor, contentDescription, modifier, contentPadding, context)
+}
+
+@Composable
+internal fun AdaptivePassArtwork(
+    bitmap: Bitmap,
+    kind: PassArtworkKind,
+    accentColor: Int,
+    contentDescription: String,
+    modifier: Modifier,
+    contentPadding: Dp = 0.dp,
+    context: PassArtworkContext = PassArtworkContext.DEFAULT,
+) {
     val fit = kind.artworkFit(context, bitmap.width.toFloat() / bitmap.height)
     val luminance = remember(bitmap) { bitmap.averageVisibleLuminance() }
     val accent = Color(accentColor)

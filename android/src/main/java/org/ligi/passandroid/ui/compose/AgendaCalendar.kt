@@ -40,7 +40,6 @@ import kotlinx.coroutines.launch
 import org.ligi.passandroid.R
 import org.ligi.passandroid.domain.timeline.PassEvent
 import org.ligi.passandroid.domain.timeline.PassTimeline
-import org.ligi.passandroid.ui.theme.PassDesignSystem
 import org.threeten.bp.DayOfWeek
 import org.threeten.bp.LocalDate
 import org.threeten.bp.YearMonth
@@ -200,12 +199,12 @@ private fun AgendaDayCell(
     }
     val circleModifier = when {
         isSelected -> Modifier.background(MaterialTheme.colorScheme.primaryContainer, CircleShape)
-        isToday -> Modifier.border(2.dp, PassDesignSystem.Today, CircleShape)
+        isToday -> Modifier.border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
         else -> Modifier
     }
     val dayColor = when {
         isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
-        isPast -> PassDesignSystem.Past
+        isPast -> MaterialTheme.colorScheme.onSurfaceVariant
         else -> MaterialTheme.colorScheme.onSurface
     }
     val dotColor = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary

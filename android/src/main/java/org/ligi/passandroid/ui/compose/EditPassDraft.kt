@@ -1,5 +1,9 @@
 package org.ligi.passandroid.ui.compose
 
+import org.ligi.passandroid.ui.state.PassArtworkDraft
+import org.ligi.passandroid.repository.PassArtworkKind
+import org.ligi.passandroid.imports.NormalizedRect
+import android.net.Uri
 import androidx.annotation.StringRes
 import org.ligi.passandroid.R
 import org.ligi.passandroid.model.pass.PassBarCodeFormat
@@ -172,3 +176,25 @@ internal fun emptyPassDraft() = PassDraft(
     accentColor = DEFAULT_PASS_ACCENT_COLOR,
     fields = emptyList(),
 )
+
+/** A new image drops the crop of the old one. */
+internal fun PassDraft.withImage(kind: PassArtworkKind, uri: Uri): PassDraft = copy(
+    artworkUpdates = artworkUpdates.filterNot { it.kind == kind } + PassArtworkDraft(kind, uri),
+    artworkRemovals = artworkRemovals - kind,
+    artworkCrops = artworkCrops - kind,
+)
+
+internal fun PassDraft.withoutImage(kind: PassArtworkKind, stored: Boolean): PassDraft = copy(
+    artworkUpdates = artworkUpdates.filterNot { it.kind == kind },
+    artworkRemovals = if (stored) artworkRemovals + kind else artworkRemovals,
+    artworkCrops = artworkCrops - kind,
+)
+
+/** A full frame is no crop, so it does not make the draft differ from the pass. */
+internal fun PassDraft.withCrop(kind: PassArtworkKind, crop: NormalizedRect): PassDraft =
+    copy(artworkCrops = if (crop.isFullFrame()) artworkCrops - kind else artworkCrops + (kind to crop))
+
+internal fun PassDraft.hasImage(pass: PassUiModel?, kind: PassArtworkKind): Boolean =
+    artworkUpdates.any { it.kind == kind } ||
+        (kind !in artworkRemovals && pass?.artwork.orEmpty().any { it.kind == kind })
+

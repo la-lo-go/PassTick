@@ -43,6 +43,7 @@ import org.ligi.passandroid.ui.compose.CodeSettingsScreen
 import org.ligi.passandroid.ui.compose.EditPassScreen
 import org.ligi.passandroid.ui.compose.ExportImageScreen
 import org.ligi.passandroid.export.PassExportRequest
+import org.ligi.passandroid.functions.resultOf
 import org.ligi.passandroid.repository.ticketCodeOnTop
 import org.ligi.passandroid.ui.compose.HomeAction
 import org.ligi.passandroid.ui.compose.HomeCardLayoutSettingsScreen
@@ -176,7 +177,7 @@ internal fun AppNavDisplay(dependencies: AppNavigationDependencies) {
                             }
                         } else {
                             var calendarEventPresent by remember(selected.passId) { mutableStateOf(false) }
-                            LaunchedEffect(pass?.calendarEvent) {
+                            LaunchedEffect(pass?.calendarEvent, state.calendarRevision) {
                                 calendarEventPresent = pass?.let { dependencies.viewModel.isCalendarEventPresent(it) } == true
                             }
                             val lifecycleOwner = LocalLifecycleOwner.current
@@ -220,6 +221,8 @@ internal fun AppNavDisplay(dependencies: AppNavigationDependencies) {
                                     passDetailSectionOrder = state.settings.passDetailSectionOrder,
                                     hiddenPassDetailSections = state.settings.hiddenPassDetailSections,
                                     documentPages = dependencies.viewModel.documentPages,
+                                    codeLocations = dependencies.viewModel.codeLocations,
+                                    showCodeHighlights = state.settings.showCodeHighlights,
                                     onAction = { action ->
                                         dependencies.onPassDetailAction(selected.passId, action)
                                     },
@@ -362,11 +365,24 @@ internal fun AppNavDisplay(dependencies: AppNavigationDependencies) {
                 )
             }
             entry<AppDestination.ExportImage> { destination ->
+                if (destination.passId in dependencies.protectedPassIds &&
+                    destination.passId !in dependencies.authenticatedPassIds &&
+                    !dependencies.protectedPassesUnlocked
+                ) {
+                    // The pass detail below asks for the unlock again.
+                    LaunchedEffect(destination.passId) { dependencies.onBack() }
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(stringResource(R.string.app_unlocking_protected_pass))
+                    }
+                    return@entry
+                }
                 ExportImageScreen(
                     pass = state.passes.firstOrNull { it.id == destination.passId },
                     settings = state.settings.imageExport,
                     codeOnTop = ticketCodeOnTop(state.settings.passDetailSectionOrder, state.settings.hiddenPassDetailSections),
                     isBusy = state.isBusy || dependencies.imageExporting,
+                    codeScan = dependencies.viewModel::codeScan,
+                    partPass = { id, part -> resultOf { dependencies.viewModel.partPass(id, part) }.getOrNull() },
                     onAction = { action ->
                         when (action) {
                             PassImageExportAction.Back -> dependencies.onBack()

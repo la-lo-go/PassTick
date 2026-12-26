@@ -7,21 +7,16 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
+import android.graphics.pdf.PdfRendererPreV
 import android.net.Uri
+import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.ext.SdkExtensions
 import android.provider.MediaStore
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.get
 import androidx.core.graphics.scale
 import androidx.exifinterface.media.ExifInterface
-import com.google.zxing.BinaryBitmap
-import com.google.zxing.DecodeHintType
-import com.google.zxing.MultiFormatReader
-import com.google.zxing.ReaderException
-import com.google.zxing.RGBLuminanceSource
-import com.google.zxing.common.HybridBinarizer
-import com.google.zxing.multi.GenericMultipleBarcodeReader
-import org.ligi.passandroid.model.pass.PassBarCodeFormat
 import org.threeten.bp.ZonedDateTime
 import org.threeten.bp.format.DateTimeFormatter
 import java.io.ByteArrayOutputStream
@@ -33,6 +28,12 @@ object DocumentImportProcessor {
     const val MAX_DIMENSION = 2048
     const val MAX_DETECTION_PAGES = 40
     const val DETECTION_WIDTH_PX = 1600
+    private const val PRINT_DPI = 200f
+    private const val POINTS_PER_INCH = 72f
+    /** Limits the memory of a print image. An A4 page at 200 dpi stays below it. */
+    private const val PRINT_MAX_EDGE = 2400f
+    private const val MAX_TEXT_PAGES = 3
+    private const val PDF_TEXT_EXTENSION = 13
 
     private val DEFAULT_ACCENT_COLOR = 0xFF1A73E8.toInt()
 
@@ -40,11 +41,6 @@ object DocumentImportProcessor {
     private val CAMERA_NAME = Regex("(?i)^(img|dsc|pxl|photo)[-_ ]?\\d+$")
     private val DIGITS_ONLY_NAME = Regex("^\\d+$")
     private val UUID_NAME = Regex("(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-    private val ROTATIONS = intArrayOf(0, 90, 180, 270)
-    private val DECODE_HINTS: Map<DecodeHintType, Any> = mapOf(
-        DecodeHintType.TRY_HARDER to true,
-        DecodeHintType.POSSIBLE_FORMATS to PassBarCodeFormat.entries.map { it.zxingBarCodeFormat() },
-    )
 
     fun displayName(context: Context, uri: Uri): String? = runCatching {
         context.contentResolver
@@ -166,24 +162,27 @@ object DocumentImportProcessor {
     }
 
     fun detectCodes(bitmap: Bitmap): List<DetectedCode> = runCatching {
-        val found = LinkedHashMap<Pair<PassBarCodeFormat, String>, DetectedCode>()
-        for (degrees in ROTATIONS) {
-            decodeAtRotation(bitmap, degrees, found)
-        }
-        found.values.toList()
+        CodeScanner.scan(bitmap.toPixelImage(), 0, tiles = false)
+            .map { DetectedCode(it.format, it.message) }
+            .distinct()
     }.getOrElse { emptyList() }
 
-    private fun decodeAtRotation(
-        bitmap: Bitmap,
-        degrees: Int,
-        found: MutableMap<Pair<PassBarCodeFormat, String>, DetectedCode>,
-    ) {
-        val candidate = if (degrees == 0) bitmap else rotate(bitmap, degrees)
-        try {
-            collectCodes(candidate, found)
-        } finally {
-            if (candidate !== bitmap) candidate.recycle()
+    /** Each code of [bitmap] with its place. It takes more time than [detectCodes] and finds more codes. */
+    fun locateCodes(bitmap: Bitmap, pageIndex: Int, checkCancelled: () -> Unit): List<LocatedCode> =
+        CodeScanner.scan(bitmap.toPixelImage(), pageIndex, tiles = true, checkCancelled = checkCancelled)
+
+    // One row at a time, so no ARGB copy of the whole page is in memory.
+    private fun Bitmap.toPixelImage(): PixelImage {
+        val pixels = ByteArray(width * height)
+        val row = IntArray(width)
+        for (y in 0 until height) {
+            getPixels(row, 0, width, 0, y, width, 1)
+            for (x in 0 until width) {
+                val color = row[x]
+                pixels[y * width + x] = ((Color.red(color) + 2 * Color.green(color) + Color.blue(color)) / 4).toByte()
+            }
         }
+        return PixelImage(pixels, width, height)
     }
 
     fun encodePng(bitmap: Bitmap): ByteArray = ByteArrayOutputStream().use { output ->
@@ -225,7 +224,7 @@ object DocumentImportProcessor {
             right = crop.right.coerceIn(0f, 1f),
             bottom = crop.bottom.coerceIn(0f, 1f),
         )
-        if (isFullFrame(clamped)) return bitmap
+        if (clamped.isFullFrame()) return bitmap
         if (!clamped.isValid()) return bitmap
         val x = (clamped.left * bitmap.width).toInt().coerceIn(0, bitmap.width - 1)
         val y = (clamped.top * bitmap.height).toInt().coerceIn(0, bitmap.height - 1)
@@ -234,21 +233,44 @@ object DocumentImportProcessor {
         return Bitmap.createBitmap(bitmap, x, y, width, height)
     }
 
-    private fun isFullFrame(rect: NormalizedRect): Boolean {
-        val coversWidth = rect.left <= 0.001f && rect.right >= 0.999f
-        val coversHeight = rect.top <= 0.001f && rect.bottom >= 0.999f
-        return coversWidth && coversHeight
-    }
-
     fun pdfPageCount(file: File): Int = runCatching {
         ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
             PdfRenderer(descriptor).use { renderer -> renderer.pageCount }
         }
     }.getOrDefault(0)
 
-    fun renderPdfPage(file: File, pageIndex: Int, targetWidthPx: Int): Bitmap? = try {
+    /**
+     * The text layer of the first pages. It is empty for a scanned document, and on a device whose
+     * PDF module does not have the text API.
+     */
+    fun readPdfText(file: File): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return ""
+        if (SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) < PDF_TEXT_EXTENSION) return ""
+        return runCatching {
+            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
+                PdfRendererPreV(descriptor).use { renderer ->
+                    (0 until minOf(renderer.pageCount, MAX_TEXT_PAGES)).joinToString("\n") { index ->
+                        renderer.openPage(index).use { page -> page.textContents.joinToString("\n") { it.text } }
+                    }
+                }
+            }
+        }.getOrDefault("")
+    }
+
+    fun renderPdfPage(file: File, pageIndex: Int, targetWidthPx: Int): Bitmap? =
+        withPdfPage(file, pageIndex) { renderIntoBitmap(it, targetWidthPx) }
+
+    /** A page image at print quality, with the page size in points. */
+    fun renderPdfPageForPrint(file: File, pageIndex: Int): PrintPage? = withPdfPage(file, pageIndex) { page ->
+        val scale = minOf(PRINT_DPI / POINTS_PER_INCH, PRINT_MAX_EDGE / maxOf(page.width, page.height))
+        PrintPage(renderIntoBitmap(page, (page.width * scale).roundToInt()), page.width, page.height)
+    }
+
+    class PrintPage(val bitmap: Bitmap, val widthPt: Int, val heightPt: Int)
+
+    private fun <T> withPdfPage(file: File, pageIndex: Int, use: (PdfRenderer.Page) -> T): T? = try {
         ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
-            PdfRenderer(descriptor).use { renderer -> renderPage(renderer, pageIndex, targetWidthPx) }
+            PdfRenderer(descriptor).use { renderer -> renderer.usePage(pageIndex, use) }
         }
     } catch (error: OutOfMemoryError) {
         null
@@ -256,10 +278,8 @@ object DocumentImportProcessor {
         null
     }
 
-    private fun renderPage(renderer: PdfRenderer, pageIndex: Int, targetWidthPx: Int): Bitmap? {
-        if (pageIndex !in 0 until renderer.pageCount) return null
-        return renderer.openPage(pageIndex).use { page -> renderIntoBitmap(page, targetWidthPx) }
-    }
+    private fun <T> PdfRenderer.usePage(pageIndex: Int, use: (PdfRenderer.Page) -> T): T? =
+        if (pageIndex in 0 until pageCount) openPage(pageIndex).use(use) else null
 
     private fun renderIntoBitmap(page: PdfRenderer.Page, targetWidthPx: Int): Bitmap {
         val width = targetWidthPx.coerceAtLeast(1)
@@ -270,49 +290,6 @@ object DocumentImportProcessor {
         bitmap.eraseColor(Color.WHITE)
         page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
         return bitmap
-    }
-
-    private fun collectCodes(bitmap: Bitmap, found: MutableMap<Pair<PassBarCodeFormat, String>, DetectedCode>) {
-        val pixels = IntArray(bitmap.width * bitmap.height)
-        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-        decodePixels(bitmap.width, bitmap.height, pixels).forEach { addCode(it, found) }
-        decodePixels(bitmap.width, bitmap.height, invertPixels(pixels)).forEach { addCode(it, found) }
-    }
-
-    private fun addCode(code: DetectedCode?, found: MutableMap<Pair<PassBarCodeFormat, String>, DetectedCode>) {
-        if (code != null) found.putIfAbsent(code.format to code.message, code)
-    }
-
-    /** A page can hold several barcodes; the multi reader finds all of them. */
-    private fun decodePixels(width: Int, height: Int, pixels: IntArray): List<DetectedCode> {
-        val reader = MultiFormatReader().apply { setHints(DECODE_HINTS) }
-        return try {
-            val source = RGBLuminanceSource(width, height, pixels)
-            val binary = BinaryBitmap(HybridBinarizer(source))
-            val multiple = GenericMultipleBarcodeReader(reader)
-                .decodeMultiple(binary)
-                .mapNotNull(::toDetectedCode)
-            if (multiple.isNotEmpty()) multiple else listOfNotNull(toDetectedCode(reader.decode(binary)))
-        } catch (error: ReaderException) {
-            emptyList()
-        } catch (error: RuntimeException) {
-            emptyList()
-        } finally {
-            reader.reset()
-        }
-    }
-
-    private fun toDetectedCode(result: com.google.zxing.Result): DetectedCode? = runCatching {
-        DetectedCode(PassBarCodeFormat.valueOf(result.barcodeFormat.name), result.text)
-    }.getOrNull()
-
-    private fun invertPixels(pixels: IntArray): IntArray = IntArray(pixels.size) { index ->
-        val pixel = pixels[index]
-        val alpha = pixel and 0xFF000000.toInt()
-        val red = 0xFF - ((pixel shr 16) and 0xFF)
-        val green = 0xFF - ((pixel shr 8) and 0xFF)
-        val blue = 0xFF - (pixel and 0xFF)
-        alpha or (red shl 16) or (green shl 8) or blue
     }
 
     private fun isGeneratedName(stem: String): Boolean =

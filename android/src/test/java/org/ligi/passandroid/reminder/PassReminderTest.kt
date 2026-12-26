@@ -8,6 +8,7 @@ import org.ligi.passandroid.domain.timeline.PassEvent
 import org.ligi.passandroid.domain.timeline.PassTimeline
 import org.ligi.passandroid.domain.timeline.TimelineDay
 import org.threeten.bp.Instant
+import org.threeten.bp.ZoneId
 import org.threeten.bp.LocalDate
 import org.threeten.bp.ZoneOffset
 
@@ -266,5 +267,6 @@ private fun event(passId: String, startsAt: String): PassEvent {
         endsAt = start.plusSeconds(3600),
         location = null,
         temporalState = EventTemporalState.TODAY,
+        zoneId = ZoneId.of("UTC"),
     )
 }

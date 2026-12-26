@@ -41,6 +41,21 @@ The export draws a white card with the fields as a plain list. The labels are fi
 - The options panel uses at most half of the screen and scrolls, so the preview always stays visible.
 - All labels come from string resources.
 
+## Parts of a pass
+
+A pass can hold the tickets of several persons. A part is the whole pass, one code, or one PDF page. All exports use the same part content.
+
+- One code: the pass data with only this code. The page of the code is available only when the scan completed for that page and found one code there. The user must see the switch for that page, and can leave the page out. A scan cannot prove that a page has no other code, so the screen asks the user to check it. An imported photo follows the same rule. So does the image of a pass made in the app.
+- Stored images: a part keeps one only when its bytes are identical to an image in the original issuer archive. An archive with a `main.json` is not an issuer archive. So a part keeps no stored image of a pass made in the app or of an imported document, and no replaced image.
+- One page: that page, with the pass codes on it.
+- A part of an imported document never holds the other pages, the original file, or the stored images of the document. A pass file of a part holds only the files that the app writes for it.
+- A part has no notes. It drops each field and the description that holds the text of a code outside the part. The data of a boarding pass code outside the part (passenger, booking reference, route, flight, seat, and date) follows the same rule, unless a code of the part has the same data. File names follow the same rule.
+- Each share of a part writes a new cache folder.
+- A part gets a new id. It does not keep the serial, pass identifier, token, or web service address of the original. It has no issuer signature.
+- The page of a part is an image at about 200 dpi, so no text of another page remains.
+
+The image export screen and "Share pass" and "Save pass file" offer the parts when the pass has more than one code or page. "Separate files" gives one file per code or per page. Several PDF or pass files go to `Downloads/PassTick`. Print puts all the parts in one document.
+
 ## Preserved behavior
 
 - Ratios Auto, 1:1, 4:5, 3:4, 9:16, and A4, with portrait and landscape. A landscape 9:16 is the former 16:9.

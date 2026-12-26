@@ -15,6 +15,8 @@ sealed interface PassDetailAction {
     data object Edit : PassDetailAction
     data class EditDate(val field: PassDateField) : PassDetailAction
     data object Share : PassDetailAction
+    /** [index] is the position of the code in the codes that the pass shows. */
+    data class ShareCode(val index: Int) : PassDetailAction
     data object Export : PassDetailAction
     data object OpenImageExport : PassDetailAction
     data object AddToCalendar : PassDetailAction
@@ -33,6 +35,7 @@ sealed interface PassDetailAction {
     data class SetTags(val tagIds: Set<String>) : PassDetailAction
     data class SetNotes(val text: String) : PassDetailAction
     data object RecordUse : PassDetailAction
+    data class SetShowCodeHighlights(val value: Boolean) : PassDetailAction
     data object Duplicate : PassDetailAction
     data class SetProtected(val isProtected: Boolean) : PassDetailAction
     data class SetArchived(val isArchived: Boolean) : PassDetailAction

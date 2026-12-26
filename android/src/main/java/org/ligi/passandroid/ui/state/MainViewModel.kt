@@ -3,6 +3,8 @@ package org.ligi.passandroid.ui.state
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import android.net.Uri
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
@@ -11,6 +13,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -18,6 +21,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.withContext
 import org.ligi.passandroid.platform.PlatformActions
+import org.ligi.passandroid.export.PassPart
+import org.ligi.passandroid.imports.BoardingPassCode
+import org.ligi.passandroid.imports.CodeScan
 import org.ligi.passandroid.repository.PassExportFormat
 import org.ligi.passandroid.R
 import org.ligi.passandroid.imports.DocumentImportProcessor
@@ -25,6 +31,9 @@ import org.ligi.passandroid.imports.ImportDraft
 import org.ligi.passandroid.imports.ImportEdits
 import org.ligi.passandroid.imports.ImportSource
 import org.ligi.passandroid.imports.NormalizedRect
+import org.ligi.passandroid.imports.withBoardingPass
+import org.ligi.passandroid.ui.compose.PassCodeLocations
+import org.ligi.passandroid.model.pass.PassType
 import org.ligi.passandroid.ui.compose.PassDocumentPages
 import org.ligi.passandroid.model.comparator.PassSortOrder
 import org.ligi.passandroid.repository.PassUpdate
@@ -40,6 +49,7 @@ import org.ligi.passandroid.repository.PassCategoryRole
 import org.ligi.passandroid.repository.SettingsRepository
 import org.ligi.passandroid.functions.CalendarEvent
 import org.threeten.bp.Duration
+import org.threeten.bp.LocalDate
 import org.threeten.bp.LocalDateTime
 import org.threeten.bp.Instant
 import org.threeten.bp.ZoneId
@@ -61,10 +71,11 @@ class MainViewModel(
     private val shortcutsPublisher: ShortcutsPublisher? = null,
     private val widgetRefresher: WidgetRefresher? = null,
     private val strings: StringResolver = StringResolver { _, _ -> "" },
+    private val calendarDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
     private var reminderActionOverrides: Map<String, Set<org.ligi.passandroid.reminder.NotificationAction>>? = null
     suspend fun isCalendarEventPresent(pass: PassUiModel): Boolean = withContext(Dispatchers.IO) {
-        pass.calendarEvent?.let(platformActions::isCalendarEventPresent) == true
+        pass.calendarEvent?.let { platformActions.isCalendarEventPresent(pass.id, it.beginTimeMillis) } == true
     }
 
     private val busy = MutableStateFlow(false)
@@ -77,6 +88,8 @@ class MainViewModel(
     private var recentlyImportedClearJob: Job? = null
     private val importFocus = MutableStateFlow<ImportFocus?>(null)
     private var pendingImportDraft: ImportDraft? = null
+    private val pendingCalendarUpdate = MutableStateFlow<PendingCalendarUpdate?>(null)
+    private val calendarRevision = MutableStateFlow(0)
     private val systemAccentColor = platformActions.systemAccentColor()
     private val categoryMoves = Channel<AppAction.MovePass>(Channel.UNLIMITED)
     private val passes = passRepository.observePasses()
@@ -131,6 +144,10 @@ class MainViewModel(
         currentState.copy(recentlyImportedIds = importedIds)
     }.combine(importFocus) { currentState, focus ->
         currentState.copy(importFocus = focus)
+    }.combine(pendingCalendarUpdate) { currentState, pending ->
+        currentState.copy(pendingCalendarUpdate = pending)
+    }.combine(calendarRevision) { currentState, revision ->
+        currentState.copy(calendarRevision = revision)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MainUiState())
 
     init {
@@ -255,31 +272,31 @@ class MainViewModel(
         }
         is AppAction.Export -> {
             launchOperation(strings.resolve(R.string.message_pass_exported)) {
-                passRepository.export(action.id, action.destination).getOrThrow()
+                passRepository.export(action.id, action.destination, action.part).getOrThrow()
             }
             true
         }
         is AppAction.SharePass -> {
             launchOperation(strings.resolve(R.string.message_pass_ready_to_share)) {
-                val uri = passRepository.prepareShare(action.id).getOrThrow()
-                platformActions.share(uri, shareMimeType(uri))
+                val uris = action.parts.map { passRepository.prepareShare(action.id, it).getOrThrow() }
+                platformActions.share(uris, shareMimeType(uris.first()))
             }
             true
         }
         is AppAction.ShareImage -> {
             launchOperation(strings.resolve(R.string.message_image_ready_to_share)) {
-                val pass = uiState.value.passes.firstOrNull { it.id == action.id } ?: error("Pass not found")
-                withContext(Dispatchers.IO) { platformActions.shareExport(pass, action.request) }
+                val parts = action.request.parts.associateWith { partPass(action.id, it) }
+                withContext(Dispatchers.IO) { platformActions.shareExport(parts, action.request) }
             }
             true
         }
         is AppAction.PrintImage -> {
             launchOperation(null) {
-                val pass = uiState.value.passes.firstOrNull { it.id == action.id } ?: error("Pass not found")
+                val passes = action.request.parts.map { partPass(action.id, it) }
                 // Print always uses the vector PDF, whatever the selected file format.
                 val pdfRequest = action.request.copy(options = action.request.options.copy(format = PassExportFormat.PDF))
-                val pdf = withContext(Dispatchers.IO) { platformActions.exportFile(pass, pdfRequest) }
-                platformActions.printDocument(pass.description.ifBlank { "Pass" }, pdf)
+                val pdf = withContext(Dispatchers.IO) { platformActions.exportFile(passes, pdfRequest) }
+                platformActions.printDocument(passes.first().description.ifBlank { "Pass" }, pdf)
             }
             true
         }
@@ -338,6 +355,24 @@ class MainViewModel(
         passRepository.renderDocumentPage(passId, pageIndex, targetWidthPx).getOrNull()
     }
 
+    /** The pass that an export of [part] shows. */
+    suspend fun partPass(id: String, part: PassPart): PassUiModel = if (part == PassPart.Whole) {
+        uiState.value.passes.firstOrNull { it.id == id } ?: error("Pass not found")
+    } else {
+        PassUiModel.from(passRepository.passPart(id, part).getOrThrow())
+    }
+
+    suspend fun codeScan(id: String): CodeScan? = passRepository.locateCodes(id).getOrNull()
+
+    /** Writes [part] of the pass as a pass file. A failure goes to the caller. */
+    suspend fun exportPart(id: String, destination: Uri, part: PassPart) =
+        passRepository.export(id, destination, part).getOrThrow()
+
+    // A failed scan only means that there are no highlights.
+    val codeLocations = PassCodeLocations { passId ->
+        passRepository.codeScans(passId).map { it.codes }.catch { }
+    }
+
     suspend fun createPass(draft: PassDraft): Result<PassSnapshot> {
         busy.value = true
         return try {
@@ -371,6 +406,11 @@ class MainViewModel(
                         previewPng = draft.previewPng,
                         detectedCodes = draft.detectedCodes.map { DetectedCodeUiModel(it.format, it.message) },
                         selectedCodeIndices = draft.detectedCodes.indices.toSet(),
+                        type = draft.details.type ?: PassType.EVENT,
+                        date = draft.details.moment(ZoneId.systemDefault()),
+                        place = draft.details.place.orEmpty(),
+                        boardingPass = draft.details.boardingPass,
+                        suggestedDetails = draft.details,
                     )
                 }
                 .onFailure { error ->
@@ -387,7 +427,10 @@ class MainViewModel(
         when (action) {
             is ImportReviewAction.SetTitle -> importReview.value = review.copy(title = action.title)
             is ImportReviewAction.SetAccentColor -> importReview.value = review.copy(accentColor = action.color)
-            is ImportReviewAction.SelectCode -> importReview.value = review.withToggledCode(action.index)
+            is ImportReviewAction.SelectCode -> importReview.value = review.withToggledCode(action.index).withSelectedBoardingPass()
+            is ImportReviewAction.SetType -> importReview.value = review.copy(type = action.type)
+            is ImportReviewAction.SetDate -> importReview.value = review.copy(date = action.date)
+            is ImportReviewAction.SetPlace -> importReview.value = review.copy(place = action.place)
             ImportReviewAction.Rotate -> rotateImportPreview(review)
             is ImportReviewAction.SetCrop -> importReview.value = review.copy(crop = action.crop)
             is ImportReviewAction.SetCropEditing -> setImportReviewCropEditing(review, action.editing)
@@ -404,6 +447,22 @@ class MainViewModel(
             selectedCodeIndices + index
         }
         return copy(selectedCodeIndices = updated)
+    }
+
+    /** Follows the selected codes, but keeps each value that the user corrected. */
+    private fun ImportReviewUiState.withSelectedBoardingPass(): ImportReviewUiState {
+        val selected = selectedCodeIndices.sorted().mapNotNull(detectedCodes::getOrNull)
+            .firstNotNullOfOrNull { BoardingPassCode.parse(it.message) }
+        if (selected == null || selected == suggestedDetails.boardingPass) return copy(boardingPass = selected)
+        val zone = ZoneId.systemDefault()
+        val details = suggestedDetails.withBoardingPass(selected, LocalDate.now())
+        return copy(
+            boardingPass = selected,
+            suggestedDetails = details,
+            title = if (title == suggestedDetails.title) details.title.orEmpty() else title,
+            date = if (date == suggestedDetails.moment(zone)) details.moment(zone) else date,
+            place = if (place == suggestedDetails.place.orEmpty()) details.place.orEmpty() else place,
+        )
     }
 
     private fun setImportReviewCropEditing(review: ImportReviewUiState, editing: Boolean) {
@@ -455,6 +514,9 @@ class MainViewModel(
                 rotationDegrees = review.rotationDegrees,
                 crop = review.crop,
                 selectedCodeIndices = review.selectedCodeIndices,
+                type = review.type,
+                date = review.date,
+                place = review.place,
             )
             passRepository.commitDocumentImport(draft, edits)
                 .onSuccess { imported ->
@@ -463,7 +525,9 @@ class MainViewModel(
                     pendingImportDraft = null
                     importReview.value = null
                     message.value = strings.resolve(R.string.message_pass_imported)
-                    addCalendarEventsAfterImport(listOf(imported))
+                    // The pass is already saved, so a calendar failure is only a message.
+                    runCatching { addCalendarEventsAfterImport(listOf(imported)) }
+                        .onFailure { message.value = it.message ?: strings.resolve(R.string.message_operation_failed) }
                     highlightImported(listOf(imported.id))
                 }
                 .onFailure { error ->
@@ -485,6 +549,14 @@ class MainViewModel(
             withPass(action.id) { pass ->
                 pass.calendarEventWithCardTitle()?.let(platformActions::addToCalendar) ?: error("Pass has no date")
             }
+            true
+        }
+        is AppAction.UpdateCalendarEvent -> {
+            updateCalendarEvent()
+            true
+        }
+        is AppAction.KeepCalendarEvent -> {
+            pendingCalendarUpdate.value = null
             true
         }
         is AppAction.OpenLocation -> {
@@ -686,6 +758,10 @@ class MainViewModel(
             viewModelScope.launch {
                 settingsRepository.setAutomaticBrightness(action.value)
             }
+            true
+        }
+        is AppAction.SetShowCodeHighlights -> {
+            viewModelScope.launch { settingsRepository.setShowCodeHighlights(action.value) }
             true
         }
         is AppAction.SetCodePassId -> {
@@ -929,8 +1005,39 @@ class MainViewModel(
     }
 
     private suspend fun save(action: AppAction.SavePass) {
-        passRepository.update(action.id, action.draft.toPassUpdate())
+        val before = passes.value.firstOrNull { it.id == action.id }?.calendarTimeSpan?.calendarMillis()
+        val update = action.draft.toPassUpdate()
+        passRepository.update(action.id, update)
         passRepository.setNotes(action.id, action.draft.notes)
+        val after = update.calendarTimeSpan?.calendarMillis() ?: return
+        if (after != before) offerCalendarUpdate(action.id, after)
+    }
+
+    private suspend fun offerCalendarUpdate(passId: String, times: Pair<Long, Long>) {
+        // The pass is already saved, so a calendar failure must not report a failed save.
+        val events = runCatching { withContext(calendarDispatcher) { platformActions.findCalendarEvents(passId) } }
+            .getOrDefault(emptyList())
+            .filter { it.beginTimeMillis to it.endTimeMillis != times }
+        if (events.isNotEmpty()) {
+            pendingCalendarUpdate.value = PendingCalendarUpdate(events.map { it.id }, times.first, times.second)
+        }
+    }
+
+    private fun updateCalendarEvent() {
+        val pending = pendingCalendarUpdate.value ?: return
+        pendingCalendarUpdate.value = null
+        viewModelScope.launch {
+            val updated = runCatching {
+                withContext(calendarDispatcher) {
+                    platformActions.updateCalendarEvents(pending.eventIds, pending.beginTimeMillis, pending.endTimeMillis)
+                }
+            }.getOrDefault(false)
+            // A failed update can still have moved some of the events.
+            calendarRevision.value++
+            message.value = strings.resolve(
+                if (updated) R.string.message_calendar_event_updated else R.string.message_calendar_event_update_failed,
+            )
+        }
     }
 
     private fun handlePassMetadataAction(action: AppAction): Boolean = when (action) {
@@ -1032,7 +1139,7 @@ class MainViewModel(
 
 private const val RECENT_IMPORT_HIGHLIGHT_MILLIS = 3_600L
 
-private const val ESPASS_SHARE_MIME_TYPE = "application/vnd.espass-espass+zip"
+internal const val ESPASS_MIME_TYPE = "application/vnd.espass-espass+zip"
 private const val PKPASS_SHARE_MIME_TYPE = "application/vnd.apple.pkpass"
 
 // prepareShare returns the retained original when the import wrote one, so the share keeps its file type.
@@ -1040,7 +1147,7 @@ internal fun shareMimeType(uri: Uri): String =
     if (uri.lastPathSegment.orEmpty().endsWith(".pkpass", ignoreCase = true)) {
         PKPASS_SHARE_MIME_TYPE
     } else {
-        ESPASS_SHARE_MIME_TYPE
+        ESPASS_MIME_TYPE
     }
 
 private fun PassSortOrder.snapshotComparator(): Comparator<PassSnapshot> {
@@ -1123,6 +1230,7 @@ private fun PassDraft.toPassUpdate(): PassUpdate {
     codes = codes.map { org.ligi.passandroid.repository.PassBarcodeSnapshot(it.format, it.message, it.alternativeText) },
     artworkUpdates = artworkUpdates.map { PassArtworkUpdate(it.kind, it.uri) },
     artworkRemovals = artworkRemovals,
+    artworkCrops = artworkCrops,
     calendarTimeSpan = toTimeSpan(),
     locations = locations.map { location ->
         PassLocationSnapshot(
