@@ -60,9 +60,9 @@ class PassCodeActionsTest {
 
     private fun inDialog(text: String) = composeRule.onNode(hasText(text) and hasAnyAncestor(isDialog()))
 
-    // A pager can keep the page that it left.
+    // A pager can keep the page that it left. The merged tree gives the size of the full dialog card, not of the code.
     private fun shown(description: String): SemanticsNodeInteraction {
-        val nodes = composeRule.onAllNodesWithContentDescription(description)
+        val nodes = composeRule.onAllNodesWithContentDescription(description, useUnmergedTree = true)
         return nodes[nodes.fetchSemanticsNodes().indices.first { nodes[it].isDisplayed() }]
     }
 
