@@ -14,10 +14,13 @@ import org.ligi.passandroid.R
 import org.ligi.passandroid.Tracker
 import org.ligi.passandroid.functions.fromURI
 import org.ligi.passandroid.functions.APP
+import org.ligi.passandroid.imports.BoardingPassCode
 import org.ligi.passandroid.imports.DocumentImportProcessor
 import org.ligi.passandroid.imports.ImportDraft
 import org.ligi.passandroid.imports.ImportEdits
 import org.ligi.passandroid.imports.ImportSource
+import org.ligi.passandroid.imports.expires
+import org.ligi.passandroid.imports.readDocumentDetails
 import org.ligi.passandroid.model.PassStore
 import org.ligi.passandroid.model.PassBitmapDefinitions
 import org.ligi.passandroid.model.pass.BarCode
@@ -34,6 +37,7 @@ import java.util.UUID
 import org.json.JSONObject
 import org.threeten.bp.Duration
 import org.threeten.bp.Instant
+import org.threeten.bp.LocalDate
 import org.threeten.bp.ZonedDateTime
 
 const val DEFAULT_PASS_CATEGORY_ID = "new"
@@ -54,6 +58,7 @@ private const val CLASSIFIER_STATE_ARCHIVE_NAME = "classifier_state.json"
 private const val IMPORT_CACHE_DIR = "import"
 private const val ARCHIVE_RESTORE_CACHE_DIR = "restore"
 private const val PAGE_ZERO_FILE_NAME = "page0.png"
+private const val SECONDARY_FIELDS_HINT = "secondaryFields"
 internal const val THUMBNAIL_MAX_DIMENSION = 384
 private val STRIP_ARTWORK_FILE_NAMES = listOf(
     PassBitmapDefinitions.BITMAP_STRIP + org.ligi.passandroid.model.pass.PassImpl.FILETYPE_IMAGES,
@@ -273,12 +278,14 @@ class FilePassRepository(
             ?: error(context.getString(R.string.import_review_unreadable))
         val previewPng = DocumentImportProcessor.encodePng(bitmap)
         File(staging, PAGE_ZERO_FILE_NAME).writeBytes(previewPng)
+        val detectedCodes = DocumentImportProcessor.detectCodes(bitmap)
+        val details = readDocumentDetails(detectedCodes, text = "", today = LocalDate.now())
         val displayName = DocumentImportProcessor.displayName(context, uri)
             .takeUnless { source == ImportSource.CAMERA }
         return ImportDraft(
             id = id,
             source = source,
-            suggestedTitle = DocumentImportProcessor.suggestTitle(
+            suggestedTitle = details.title ?: DocumentImportProcessor.suggestTitle(
                 displayName = displayName,
                 fallbackLabel = context.getString(R.string.import_title_photo),
                 now = ZonedDateTime.now(),
@@ -286,7 +293,8 @@ class FilePassRepository(
             suggestedAccentColor = DocumentImportProcessor.suggestAccentColor(bitmap),
             pageCount = 1,
             previewPng = previewPng,
-            detectedCodes = DocumentImportProcessor.detectCodes(bitmap),
+            detectedCodes = detectedCodes,
+            details = details,
         )
     }
 
@@ -313,10 +321,15 @@ class FilePassRepository(
                 detectedCodes.putIfAbsent(code.format to code.message, code)
             }
         }
+        val details = readDocumentDetails(
+            codes = detectedCodes.values.toList(),
+            text = DocumentImportProcessor.readPdfText(pdf),
+            today = LocalDate.now(),
+        )
         return ImportDraft(
             id = id,
             source = ImportSource.PDF,
-            suggestedTitle = DocumentImportProcessor.suggestTitle(
+            suggestedTitle = details.title ?: DocumentImportProcessor.suggestTitle(
                 displayName = DocumentImportProcessor.displayName(context, uri),
                 fallbackLabel = context.getString(R.string.import_title_pdf),
                 now = ZonedDateTime.now(),
@@ -325,6 +338,7 @@ class FilePassRepository(
             pageCount = pageCount,
             previewPng = previewPng,
             detectedCodes = detectedCodes.values.toList(),
+            details = details,
         )
     }
 
@@ -345,7 +359,7 @@ class FilePassRepository(
                 val pass = org.ligi.passandroid.model.pass.PassImpl(UUID.randomUUID().toString()).apply {
                     description = edits.title.trim().ifBlank { draft.suggestedTitle }
                     accentColor = edits.accentColor
-                    type = PassType.EVENT
+                    applyDetails(draft.details.boardingPass, edits)
                     app = APP
                     importSource = draft.source
                     documentPageCount = draft.pageCount
@@ -383,6 +397,25 @@ class FilePassRepository(
                 pass.toSnapshot(path, context.getString(R.string.topic_new))
             }
         }
+
+    private fun PassImpl.applyDetails(boardingPass: BoardingPassCode?, edits: ImportEdits) {
+        type = edits.type
+        if (edits.type.expires) {
+            validTimespans = listOfNotNull(edits.date?.let { PassImpl.TimeSpan(to = it) })
+        } else {
+            calendarTimespan = edits.date?.let { PassImpl.TimeSpan(from = it) }
+        }
+        locations = listOfNotNull(edits.place.trim().ifBlank { null }?.let { place -> PassLocation().apply { name = place } })
+        fields = boardingPass?.let(::boardingPassFields).orEmpty().toMutableList()
+    }
+
+    private fun boardingPassFields(boardingPass: BoardingPassCode): List<PassField> = listOfNotNull(
+        R.string.import_field_flight to boardingPass.flight,
+        boardingPass.seat?.let { R.string.import_field_seat to it },
+        R.string.import_field_passenger to boardingPass.passenger,
+        R.string.import_field_booking to boardingPass.bookingReference,
+    ).filter { (_, value) -> value.isNotBlank() }
+        .map { (label, value) -> PassField(null, context.getString(label), value, false, SECONDARY_FIELDS_HINT) }
 
     override suspend fun discardDocumentImport(draftId: String) = withContext(ioDispatcher) {
         stagingDirectory(draftId).deleteRecursively()

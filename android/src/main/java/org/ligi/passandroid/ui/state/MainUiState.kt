@@ -1,6 +1,7 @@
 package org.ligi.passandroid.ui.state
 
 import android.net.Uri
+import org.ligi.passandroid.imports.BoardingPassCode
 import org.ligi.passandroid.imports.ImportSource
 import org.ligi.passandroid.imports.NormalizedRect
 import org.ligi.passandroid.model.comparator.PassSortOrder
@@ -55,6 +56,10 @@ data class ImportReviewUiState(
     val displayPng: ByteArray = previewPng,
     val detectedCodes: List<DetectedCodeUiModel>,
     val selectedCodeIndices: Set<Int>,
+    val type: PassType = PassType.EVENT,
+    val date: ZonedDateTime? = null,
+    val place: String = "",
+    val boardingPass: BoardingPassCode? = null,
     val rotationDegrees: Int = 0,
     val crop: NormalizedRect = NormalizedRect.Full,
     val cropEditing: Boolean = false,

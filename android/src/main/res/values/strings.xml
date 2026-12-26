@@ -22,6 +22,14 @@
     <string name="import_review_title">Review pass</string>
     <string name="import_review_unreadable">The selected file cannot be read</string>
     <string name="import_review_name">Name</string>
+    <string name="import_review_start">Date and time</string>
+    <string name="import_review_expires">Valid until</string>
+    <string name="import_review_place">Place</string>
+    <string name="import_review_from_code">Read from the code: %1$s</string>
+    <string name="import_field_flight">Flight</string>
+    <string name="import_field_seat">Seat</string>
+    <string name="import_field_passenger">Passenger</string>
+    <string name="import_field_booking">Booking reference</string>
     <string name="import_review_color">Color</string>
     <string name="import_review_code">Code</string>
     <string name="import_review_code_detected">Code (%1$s detected)</string>
