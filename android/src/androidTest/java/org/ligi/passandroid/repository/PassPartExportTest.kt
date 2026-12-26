@@ -372,6 +372,23 @@ class PassPartExportTest {
     }
 
     @Test
+    fun aPartOfABoardingPassHasNoDataOfAnotherPassenger() {
+        val stored = stored("part-boarding", BOARDING_PASSES, description = "MAD → LHR · IB3166") {
+            fields = mutableListOf(
+                PassField(null, "Flight", "IB3166", false),
+                PassField(null, "Seat", "12A", false),
+                PassField(null, "Passenger", "GARCIA LOPEZ/ANA", false),
+                PassField(null, "Booking reference", "K7PQ2M", false),
+            )
+        }
+
+        fun values(index: Int) = stored.export(stored.code(index)).readPass().fields.map { it.value }
+
+        assertThat(values(0)).containsExactly("IB3166", "12A", "GARCIA LOPEZ/ANA", "K7PQ2M")
+        assertThat(values(1)).containsExactly("IB3166")
+    }
+
+    @Test
     fun theWholePassExportIsThePassDirectory() {
         val stored = stored("part-whole", TICKETS)
         stored.writeDocument(TICKETS.map(::listOf))
@@ -500,5 +517,9 @@ class PassPartExportTest {
         const val PAGE_HEIGHT = 850
         const val CODE_SIZE = 240
         val TICKETS = listOf("ticket-one", "ticket-two", "ticket-three")
+        val BOARDING_PASSES = listOf(
+            "M1GARCIA LOPEZ/ANA    EK7PQ2M MADLHRIB 3166 073Y012A0045 100",
+            "M1PEREZ RUIZ/LUIS     EX4TR9Z MADLHRIB 3166 073Y014C0046 100",
+        )
     }
 }

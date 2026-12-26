@@ -13,6 +13,7 @@ import org.ligi.passandroid.export.PassPart
 import org.ligi.passandroid.export.exportBaseName
 import org.ligi.passandroid.export.isFreeOf
 import org.ligi.passandroid.export.namingDescription
+import org.ligi.passandroid.imports.BoardingPassCode
 import org.ligi.passandroid.imports.DocumentImportProcessor
 import org.ligi.passandroid.model.createPassMoshi
 import org.ligi.passandroid.model.pass.BarCode
@@ -74,7 +75,9 @@ internal fun partContent(source: PassSnapshot, plan: PartPlan, page: PartPage?, 
     }.orEmpty()
     val first = plan.codes.firstOrNull()
     val outside = source.barcodes.filterNot { it in plan.codes }
-    fun isSafe(text: String) = isFreeOf(text, outside, plan.codes)
+    // The import stores the data of one boarding pass as fields, and the other passengers do not get it.
+    val otherPassengers = outside.boardingPassData() - plan.codes.boardingPassData()
+    fun isSafe(text: String) = text !in otherPassengers && isFreeOf(text, outside, plan.codes)
     val pass = source.copy(
         id = UUID.randomUUID().toString(),
         barcodeFormat = first?.format,
@@ -94,6 +97,10 @@ internal fun partContent(source: PassSnapshot, plan: PartPlan, page: PartPage?, 
     )
     return PartContent(pass, page)
 }
+
+private fun List<PassBarcodeSnapshot>.boardingPassData(): Set<String> = mapNotNull { BoardingPassCode.parse(it.message.orEmpty()) }
+    .flatMap { listOfNotNull(it.passenger, it.bookingReference, it.seat, it.flight) }
+    .toSet()
 
 private val PassSnapshot.isImportedDocument: Boolean get() = importSource != null || hasDocument
 
