@@ -9,6 +9,8 @@ object DocumentTextParser {
 
     private const val CONTEXT_CHARS = 24
     private const val MAX_PLACE_LENGTH = 70
+    /** Keeps the time short for a hostile document. The rules read the start of a line again for each date. */
+    private const val MAX_TEXT_LENGTH = 20_000
 
     private val TYPE_WORDS: Map<PassType, Regex> = linkedMapOf(
         PassType.BOARDING to words(
@@ -49,7 +51,7 @@ object DocumentTextParser {
     private val STREET = Regex("(?i)^(c/|calle|avda|avenida|plaza|paseo|rue|via |la rambla)|\\d+(st|nd|rd|th) street|\\b\\d{5}\\b")
 
     fun parse(text: String, today: LocalDate): DocumentDetails {
-        val normalized = text.replace("\r\n", "\n").replace('\r', '\n').replace('\u00A0', ' ')
+        val normalized = text.take(MAX_TEXT_LENGTH).replace("\r\n", "\n").replace('\r', '\n').replace('\u00A0', ' ')
         val type = type(normalized)
         if (type == PassType.LOYALTY) return DocumentDetails(type = type)
         val date = date(normalized, type, today)
