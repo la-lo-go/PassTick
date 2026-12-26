@@ -1,23 +1,37 @@
 package org.ligi.passandroid.repository
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.last
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import org.ligi.passandroid.R
 import org.ligi.passandroid.Tracker
+import org.ligi.passandroid.export.PassPart
+import org.ligi.passandroid.export.planPart
+import org.ligi.passandroid.imports.CodeLocationCache
 import org.ligi.passandroid.functions.fromURI
+import org.ligi.passandroid.functions.resultOf
 import org.ligi.passandroid.functions.APP
 import org.ligi.passandroid.imports.DocumentImportProcessor
 import org.ligi.passandroid.imports.ImportDraft
 import org.ligi.passandroid.imports.ImportEdits
 import org.ligi.passandroid.imports.ImportSource
+import org.ligi.passandroid.imports.CodeScan
+import org.ligi.passandroid.imports.LocatedCode
+import org.ligi.passandroid.imports.NormalizedRect
 import org.ligi.passandroid.model.PassStore
 import org.ligi.passandroid.model.PassBitmapDefinitions
 import org.ligi.passandroid.model.pass.BarCode
@@ -54,6 +68,8 @@ private const val CLASSIFIER_STATE_ARCHIVE_NAME = "classifier_state.json"
 private const val IMPORT_CACHE_DIR = "import"
 private const val ARCHIVE_RESTORE_CACHE_DIR = "restore"
 private const val PAGE_ZERO_FILE_NAME = "page0.png"
+private const val CODE_LOCATION_CACHE_DIR = "code-locations"
+private const val PART_CACHE_DIR = "parts"
 internal const val THUMBNAIL_MAX_DIMENSION = 384
 private val STRIP_ARTWORK_FILE_NAMES = listOf(
     PassBitmapDefinitions.BITMAP_STRIP + org.ligi.passandroid.model.pass.PassImpl.FILETYPE_IMAGES,
@@ -117,6 +133,8 @@ data class PassSnapshot(
     val hasDocument: Boolean = false,
     val documentPageCount: Int = 0,
     val barcodes: List<PassBarcodeSnapshot> = emptyList(),
+    /** False for a pass of an issuer. */
+    val isAppMade: Boolean = false,
 ) {
     val isPinned: Boolean get() = isFavorite
     val isTrashed: Boolean get() = trashedAtEpochMillis != null
@@ -133,6 +151,8 @@ data class PassUpdate(
     val artworkUpdates: List<PassArtworkUpdate> = emptyList(),
     /** Image kinds to delete. A replacement of the same kind wins over its removal. */
     val artworkRemovals: Set<PassArtworkKind> = emptySet(),
+    /** Crop per image. It applies to the replacement of that kind, or else to the stored image. */
+    val artworkCrops: Map<PassArtworkKind, NormalizedRect> = emptyMap(),
     val calendarTimeSpan: PassTimeSpanSnapshot? = null,
     val locations: List<PassLocationSnapshot> = emptyList(),
 )
@@ -151,6 +171,25 @@ interface PassRepository {
     suspend fun discardDocumentImport(draftId: String)
 
     suspend fun renderDocumentPage(id: String, pageIndex: Int, targetWidthPx: Int): Result<ByteArray>
+
+    /**
+     * Every code in the document of the pass, also codes that the pass does not hold, once for each place that
+     * shows it. A pass without a document gives the codes of its strip image, as page 0. A scan cannot prove
+     * that a page has no other code, see [CodeScan].
+     */
+    suspend fun locateCodes(id: String): Result<CodeScan>
+
+    /**
+     * The scan of [locateCodes] while it grows: first the stored pages, then once after each new page. The scan
+     * stops with its collector, and the next one continues with the pages that are left. The flow fails if the
+     * source of the pass changes during the scan.
+     */
+    fun codeScans(id: String): Flow<CodeScan>
+
+    /**
+     * The content of [part] of the pass. A part other than the whole pass has a new id and holds no other ticket.
+     */
+    suspend fun passPart(id: String, part: PassPart): Result<PassSnapshot>
 
     suspend fun create(update: PassUpdate): PassSnapshot
 
@@ -188,7 +227,8 @@ interface PassRepository {
 
     suspend fun emptyTrash()
 
-    suspend fun export(id: String, destination: Uri): Result<Unit>
+    /** Writes [part] of the pass as a pass file to [destination]. */
+    suspend fun export(id: String, destination: Uri, part: PassPart = PassPart.Whole): Result<Unit>
 
     /** Writes every pass and the metadata files to [destination] and returns the pass count. */
     suspend fun exportArchive(destination: Uri): Result<Int>
@@ -196,7 +236,7 @@ interface PassRepository {
     /** Merges the archive into the store. An existing pass id is skipped and counted. */
     suspend fun importArchive(source: Uri): Result<ArchiveRestoreSummary>
 
-    suspend fun prepareShare(id: String): Result<Uri>
+    suspend fun prepareShare(id: String, part: PassPart = PassPart.Whole): Result<Uri>
 }
 
 class FilePassRepository(
@@ -400,13 +440,103 @@ class FilePassRepository(
             }
         }
 
+    override suspend fun locateCodes(id: String): Result<CodeScan> =
+        try {
+            Result.success(codeScans(id).last())
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
+
+    override fun codeScans(id: String): Flow<CodeScan> = flow { scanCodes(id) { emit(it) } }.flowOn(ioDispatcher)
+
+    // The page sizes and the page limit match the import, so the scan finds the codes of the pass again.
+    private suspend fun scanCodes(id: String, onPage: suspend (CodeScan) -> Unit) {
+        val directory = passStore.getPathForID(id)
+        val pdf = File(directory, DOCUMENT_FILE_NAME).takeIf(File::isFile)
+        val source = pdf ?: bestArtworkFile(directory, PassArtworkKind.STRIP) ?: return onPage(CodeScan(emptyList(), emptySet()))
+        val pageCount = if (pdf != null) DocumentImportProcessor.pdfPageCount(pdf) else 1
+        require(pageCount > 0) { "Cannot read the pass document" }
+        fun key() = "${source.name}:${source.length()}:${source.lastModified()}"
+        val sourceKey = key()
+        val isCurrent = { directory.isDirectory && key() == sourceKey }
+        CodeLocationCache.load(codeLocationCacheFile(id), sourceKey, pageCount, isCurrent, onPage) { index ->
+            scanPage(index) {
+                if (pdf == null) return@scanPage DocumentImportProcessor.decodeNormalizedBitmap(source)
+                val width = if (index == 0) DocumentImportProcessor.MAX_DIMENSION else DocumentImportProcessor.DETECTION_WIDTH_PX
+                DocumentImportProcessor.renderPdfPage(pdf, index, width)
+            }
+        }
+    }
+
+    /** The codes of the page that [open] gives, or null if the page does not open. */
+    private suspend fun scanPage(index: Int, open: () -> Bitmap?): List<LocatedCode>? {
+        val job = currentCoroutineContext()
+        job.ensureActive()
+        val page = open() ?: return null
+        return try {
+            DocumentImportProcessor.locateCodes(page, index) { job.ensureActive() }
+        } finally {
+            page.recycle()
+        }
+    }
+
+    private fun codeLocationCacheFile(id: String) = File(File(context.cacheDir, CODE_LOCATION_CACHE_DIR), "$id.json")
+
     private fun stagingDirectory(draftId: String) = File(File(context.cacheDir, IMPORT_CACHE_DIR), draftId)
+
+    override suspend fun passPart(id: String, part: PassPart): Result<PassSnapshot> = withContext(ioDispatcher) {
+        resultOf { if (part == PassPart.Whole) storedSnapshot(id) else buildPart(id, part).pass }
+    }
+
+    private fun storedSnapshot(id: String): PassSnapshot {
+        val pass = checkNotNull(passStore.getPassbookForId(id)) { "Pass not found" }
+        return pass.toSnapshot(
+            passStore.getPathForID(id),
+            DEFAULT_PASS_CATEGORY_ID,
+            preferredArtworkKind = metadataStore.preferredArtwork(id),
+            notes = metadataStore.notes(id),
+        )
+    }
+
+    private suspend fun buildPart(id: String, part: PassPart): PartContent {
+        val source = storedSnapshot(id)
+        // A failed scan leaves the document out of a code part.
+        val scan = if (source.followsPhotoRule) locateCodes(id).getOrNull() else null
+        val codes = source.barcodes.filter { it.format != null && !it.message.isNullOrBlank() }
+        val plan = planPart(part, codes, source.followsPhotoRule, scan)
+        val page = plan.page?.let { loadPartPage(passStore.getPathForID(id), it) }
+        return partContent(source, plan, page, issuerImages(passStore.getPathForID(id)))
+    }
+
+    /** Zips [part] of the pass into [target]. The whole pass is the pass directory; a part is built from new files. */
+    private suspend fun writePassFile(id: String, part: PassPart, target: File) {
+        if (part == PassPart.Whole) zip(passStore.getPathForID(id), target) else writePartFile(id, buildPart(id, part), target)
+    }
+
+    private fun writePartFile(id: String, content: PartContent, target: File) {
+        val source = passStore.getPassbookForId(id) as? PassImpl ?: error("Pass not found")
+        val staging = File(context.cacheDir, "$PART_CACHE_DIR/${content.pass.id}").apply { mkdirs() }
+        try {
+            writePartDirectory(staging, copyOf(source, content.pass.id), content)
+            zip(staging, target)
+        } finally {
+            staging.deleteRecursively()
+        }
+    }
+
+    private fun zip(directory: File, target: File) {
+        val exporter = PassExporter(directory, target)
+        exporter.export()
+        exporter.exception?.let { throw it }
+    }
 
     override suspend fun create(update: PassUpdate): PassSnapshot = withContext(ioDispatcher) {
         val pass = org.ligi.passandroid.model.pass.PassImpl(UUID.randomUUID().toString()).apply { app = APP }
         applyUpdate(pass, update)
         passStore.save(pass)
-        writeArtwork(pass.id, update.artworkUpdates)
+        writeArtwork(pass.id, update.artworkUpdates, update.artworkCrops)
         passStore.classifier.moveToTopic(pass, context.getString(R.string.topic_new))
         pass.toSnapshot(passStore.getPathForID(pass.id), context.getString(R.string.topic_new))
     }
@@ -416,8 +546,12 @@ class FilePassRepository(
             ?: error("Pass not found")
         applyUpdate(pass, update)
         passStore.save(pass)
-        removeArtwork(id, update.artworkRemovals - update.artworkUpdates.map(PassArtworkUpdate::kind).toSet())
-        writeArtwork(id, update.artworkUpdates)
+        val replaced = update.artworkUpdates.map(PassArtworkUpdate::kind).toSet()
+        val crops = update.artworkCrops.filterValues { !it.isFullFrame() }
+        removeArtwork(id, update.artworkRemovals - replaced)
+        writeArtwork(id, update.artworkUpdates, crops)
+        cropStoredArtwork(id, crops - replaced - update.artworkRemovals)
+        if (isStaleThumbnail(pass.importSource, update, crops.keys)) renewThumbnail(id)
         passStore.notifyChange()
     }
 
@@ -563,21 +697,69 @@ class FilePassRepository(
         pass.barCodes = codes.drop(1).toMutableList()
     }
 
-    private fun writeArtwork(id: String, updates: List<PassArtworkUpdate>) {
+    private fun writeArtwork(
+        id: String,
+        updates: List<PassArtworkUpdate>,
+        crops: Map<PassArtworkKind, NormalizedRect>,
+    ) {
         updates.forEach { artwork ->
-            val directory = passStore.getPathForID(id)
             val decoded = DocumentImportProcessor.decodeNormalizedBitmap(context, artwork.uri)
                 ?: error("Cannot decode the selected image")
+            val cropped = DocumentImportProcessor.crop(decoded, crops[artwork.kind] ?: NormalizedRect.Full)
             val bitmap = if (artwork.kind == PassArtworkKind.THUMBNAIL) {
-                DocumentImportProcessor.scaleToMaxDimension(decoded, THUMBNAIL_MAX_DIMENSION)
+                DocumentImportProcessor.scaleToMaxDimension(cropped, THUMBNAIL_MAX_DIMENSION)
             } else {
-                decoded
+                cropped
             }
-            // A stale density variant outranks the replacement in bestArtworkFile.
-            staleArtworkFiles(directory, artwork.kind).forEach { it.delete() }
-            File(directory, artwork.kind.fileName + PassImpl.FILETYPE_IMAGES)
-                .writeBytes(DocumentImportProcessor.encodePng(bitmap))
+            replaceArtwork(passStore.getPathForID(id), artwork.kind, PassImpl.FILETYPE_IMAGES, bitmap)
         }
+    }
+
+    /** Crops the file that the user interface shows, and keeps its type. */
+    private fun cropStoredArtwork(id: String, crops: Map<PassArtworkKind, NormalizedRect>) {
+        val directory = passStore.getPathForID(id)
+        crops.forEach { (kind, crop) ->
+            val file = bestArtworkFile(directory, kind) ?: return@forEach
+            val image = BitmapFactory.decodeFile(file.path) ?: error("Cannot decode the stored image")
+            replaceArtwork(directory, kind, ".${file.extension}", DocumentImportProcessor.crop(image, crop))
+        }
+    }
+
+    /** The thumbnail of a photo pass is a small copy of its strip, unless the user changes it. */
+    private fun isStaleThumbnail(source: ImportSource?, update: PassUpdate, cropped: Set<PassArtworkKind>): Boolean {
+        val changed = update.artworkUpdates.map(PassArtworkUpdate::kind) + update.artworkRemovals + cropped
+        val isPhoto = source == ImportSource.IMAGE || source == ImportSource.CAMERA
+        return isPhoto && PassArtworkKind.STRIP in cropped && PassArtworkKind.THUMBNAIL !in changed
+    }
+
+    private fun renewThumbnail(id: String) {
+        val directory = passStore.getPathForID(id)
+        if (bestArtworkFile(directory, PassArtworkKind.THUMBNAIL) == null) return
+        val strip = bestArtworkFile(directory, PassArtworkKind.STRIP)
+            ?.let { BitmapFactory.decodeFile(it.path) }
+            ?: return
+        val thumbnail = DocumentImportProcessor.scaleToMaxDimension(strip, THUMBNAIL_MAX_DIMENSION)
+        replaceArtwork(directory, PassArtworkKind.THUMBNAIL, PassImpl.FILETYPE_IMAGES, thumbnail)
+    }
+
+    /** Writes a temporary file first, so a failure keeps the old image. */
+    private fun replaceArtwork(directory: File, kind: PassArtworkKind, extension: String, bitmap: Bitmap) {
+        val target = File(directory, kind.fileName + extension)
+        val temporary = File(directory, target.name + ".tmp")
+        try {
+            temporary.writeBytes(
+                if (extension == PassImpl.FILETYPE_IMAGES_JPEG) {
+                    DocumentImportProcessor.encodeJpeg(bitmap)
+                } else {
+                    DocumentImportProcessor.encodePng(bitmap)
+                },
+            )
+            check(temporary.renameTo(target)) { "Cannot replace the image" }
+        } finally {
+            temporary.delete()
+        }
+        // A stale density variant outranks the replacement in bestArtworkFile.
+        staleArtworkFiles(directory, kind).filter { it != target }.forEach { it.delete() }
     }
 
     private fun removeArtwork(id: String, kinds: Set<PassArtworkKind>) {
@@ -596,6 +778,7 @@ class FilePassRepository(
                 protectionStore.remove(id)
                 favoriteStore.remove(id)
                 metadataStore.remove(id)
+                codeLocationCacheFile(id).delete()
             }
         }
     }
@@ -630,13 +813,11 @@ class FilePassRepository(
 
     private fun trashedSnapshots() = snapshot().filter(PassSnapshot::isTrashed)
 
-    override suspend fun export(id: String, destination: Uri): Result<Unit> = withContext(ioDispatcher) {
-        runCatching {
+    override suspend fun export(id: String, destination: Uri, part: PassPart): Result<Unit> = withContext(ioDispatcher) {
+        resultOf {
             val target = File.createTempFile("pass-export-", ".espass", context.cacheDir)
             try {
-                val exporter = PassExporter(passStore.getPathForID(id), target)
-                exporter.export()
-                exporter.exception?.let { throw it }
+                writePassFile(id, part, target)
                 context.contentResolver.openOutputStream(destination)?.use { output ->
                     target.inputStream().use { it.copyTo(output) }
                 } ?: error("Cannot open the export destination")
@@ -745,18 +926,18 @@ class FilePassRepository(
         }
     }.getOrDefault(emptyMap())
 
-    override suspend fun prepareShare(id: String): Result<Uri> = withContext(ioDispatcher) {
-        runCatching {
-            val directory = passStore.getPathForID(id)
-            val original = File(directory, ORIGINAL_SOURCE_FILE_NAME)
-            val target = if (original.isFile) {
-                original
-            } else {
-                File(context.cacheDir, "share/$id.espass").also { file ->
-                    val exporter = PassExporter(directory, file)
-                    exporter.export()
-                    exporter.exception?.let { throw it }
+    override suspend fun prepareShare(id: String, part: PassPart): Result<Uri> = withContext(ioDispatcher) {
+        resultOf {
+            val original = File(passStore.getPathForID(id), ORIGINAL_SOURCE_FILE_NAME)
+            val target = when {
+                part != PassPart.Whole -> {
+                    // The new id gives each share its own folder, so a receiver keeps the file that it got.
+                    val content = buildPart(id, part)
+                    val name = context.partFileName(content.pass.description, part)
+                    File(context.cacheDir, "share/${content.pass.id}/$name.espass").also { writePartFile(id, content, it) }
                 }
+                original.isFile -> original
+                else -> File(context.cacheDir, "share/$id.espass").also { writePassFile(id, part, it) }
             }
             FileProvider.getUriForFile(context, context.getString(R.string.authority_fileprovider), target)
         }
@@ -843,6 +1024,7 @@ private fun Pass.toSnapshot(
     barcodes = (listOfNotNull(barCode) + barCodes)
         .distinctBy { it.format to it.message }
         .map { PassBarcodeSnapshot(it.format, it.message, it.alternativeText) },
+    isAppMade = app == APP,
 )
 
 /**
@@ -901,4 +1083,6 @@ private fun ByteArray.readPositiveInt(offset: Int): Int? {
 }
 
 private val PNG_SIGNATURE = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+
+internal fun ByteArray.isPng(): Boolean = size > PNG_SIGNATURE.size && copyOf(PNG_SIGNATURE.size).contentEquals(PNG_SIGNATURE)
 private val PNG_IHDR = byteArrayOf(0x49, 0x48, 0x44, 0x52)

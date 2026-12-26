@@ -1,7 +1,9 @@
 package org.ligi.passandroid.imports
 
+import android.graphics.Bitmap
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.Test
+import org.mockito.Mockito.mock
 import org.threeten.bp.ZoneId
 import org.threeten.bp.ZonedDateTime
 import org.threeten.bp.format.DateTimeFormatter
@@ -73,5 +75,17 @@ class DocumentImportProcessorTest {
     fun `normalized rect accepts a usable area`() {
         assertThat(NormalizedRect(0.1f, 0.1f, 0.9f, 0.9f).isValid()).isTrue()
         assertThat(NormalizedRect.Full.isValid()).isTrue()
+    }
+
+    @Test
+    fun `a cancelled code scan stops at the first check`() {
+        var checks = 0
+
+        val scan = runCatching {
+            DocumentImportProcessor.locateCodes(mock(Bitmap::class.java), 0) { checks++; error("cancelled") }
+        }
+
+        assertThat(scan.isFailure).isTrue()
+        assertThat(checks).isEqualTo(1)
     }
 }

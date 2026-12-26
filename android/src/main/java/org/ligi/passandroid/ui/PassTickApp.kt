@@ -72,19 +72,28 @@ import org.ligi.passandroid.ui.compose.HomeAction
 import org.ligi.passandroid.ui.compose.AppSnackbarHost
 import org.ligi.passandroid.ui.compose.ImportReviewScreen
 import org.ligi.passandroid.ui.compose.ImportSourceSheet
+import org.ligi.passandroid.ui.compose.PartSheet
+import org.ligi.passandroid.ui.compose.codeSnapshots
+import org.ligi.passandroid.ui.compose.offersParts
 import org.ligi.passandroid.ui.compose.rememberHomeListPosition
 import org.ligi.passandroid.ui.compose.toAppAction
 import org.ligi.passandroid.ui.state.AppAction
-import org.ligi.passandroid.ui.state.ImportReviewAction
 import org.ligi.passandroid.ui.state.MainViewModel
 import org.ligi.passandroid.ui.state.PROTECTED_PASSES_CATEGORY_ID
 import org.ligi.passandroid.ui.state.PassDetailAction
+import org.ligi.passandroid.ui.state.PendingCalendarUpdate
+import org.ligi.passandroid.ui.state.ESPASS_MIME_TYPE
 import org.ligi.passandroid.ui.state.PassUiModel
 import org.ligi.passandroid.ui.state.hasDisplayableCode
 import org.ligi.passandroid.ui.theme.PassTheme
 import org.ligi.passandroid.repository.StartupAppearanceStore
 import org.ligi.passandroid.platform.PassAuthenticator
 import org.ligi.passandroid.export.PassExportRequest
+import org.ligi.passandroid.export.PassPart
+import org.ligi.passandroid.export.exportBaseName
+import org.ligi.passandroid.functions.resultOf
+import org.ligi.passandroid.platform.createDownload
+import org.ligi.passandroid.repository.partFileName
 import org.ligi.passandroid.platform.PassImageExporter
 import org.ligi.passandroid.platform.exportLabels
 import org.ligi.passandroid.repository.PassExportFormat
@@ -93,6 +102,9 @@ import org.ligi.passandroid.reminder.reminderNotificationsAvailable
 import androidx.compose.runtime.Composable
 import org.ligi.passandroid.MainActivity
 import org.ligi.passandroid.R
+import org.threeten.bp.Instant
+import org.threeten.bp.ZoneId
+import org.threeten.bp.format.DateTimeFormatter
 import org.ligi.passandroid.repository.StartupAppearance
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -295,13 +307,19 @@ fun PassTickApp(
         }
     }
     var exportPassId by remember { mutableStateOf<String?>(null) }
+    var exportPart by remember { mutableStateOf<PassPart>(PassPart.Whole) }
     val exportPassLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/vnd.espass-espass+zip"),
+        ActivityResultContracts.CreateDocument(ESPASS_MIME_TYPE),
     ) { uri ->
         val passId = exportPassId
         exportPassId = null
-        if (uri != null && passId != null) viewModel.onAction(AppAction.Export(passId, uri))
+        if (uri != null && passId != null) viewModel.onAction(AppAction.Export(passId, uri, exportPart))
     }
+    // The pass whose tickets the user selects before a share or a save.
+    var partSheetPassId by rememberSaveable { mutableStateOf<String?>(null) }
+    var partSheetSaves by rememberSaveable { mutableStateOf(false) }
+    // The position of the only code that the sheet offers. It is null when the user selects the tickets.
+    var partSheetCode by rememberSaveable { mutableStateOf<Int?>(null) }
     val exportArchiveLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument(backupMimeType),
     ) { uri ->
@@ -313,16 +331,21 @@ fun PassTickApp(
         uri?.let { viewModel.onAction(AppAction.ImportArchive(it)) }
     }
     var imageExporting by remember { mutableStateOf(false) }
-    fun runExport(returnToPass: Boolean, savedMessage: Int, write: () -> Unit) {
+    fun runExport(
+        returnToPass: Boolean,
+        savedMessage: Int,
+        failureMessage: Int = R.string.app_image_export_failed,
+        write: suspend () -> Unit,
+    ) {
         coroutineScope.launch {
             imageExporting = true
             try {
-                runCatching { withContext(Dispatchers.IO) { write() } }
+                resultOf { withContext(Dispatchers.IO) { write() } }
                     .onSuccess {
                         if (returnToPass) popBackStack()
                         snackbarHostState.showSnackbar(activity.getString(savedMessage))
                     }.onFailure { error ->
-                        snackbarHostState.showSnackbar(activity.getString(R.string.app_image_export_failed, error.message.orEmpty()))
+                        snackbarHostState.showSnackbar(activity.getString(failureMessage, error.message.orEmpty()))
                     }
             } finally {
                 imageExporting = false
@@ -335,29 +358,79 @@ fun PassTickApp(
     ) { uri ->
         val (passId, request) = pendingPdfExport ?: return@rememberLauncherForActivityResult
         pendingPdfExport = null
-        val pass = state.passes.firstOrNull { it.id == passId }
-        if (uri != null && pass != null) {
+        if (uri != null) {
             runExport(returnToPass = true, R.string.app_pdf_saved) {
+                val pass = viewModel.partPass(passId, request.parts.single())
                 PassImageExporter.write(activity.contentResolver, uri, pass, request, exportLabels(activity, pass))
+            }
+        }
+    }
+    suspend fun savePng(pass: PassUiModel, part: PassPart, request: PassExportRequest) {
+        val shown = viewModel.partPass(pass.id, part)
+        PassImageExporter.writeToGallery(
+            activity.contentResolver,
+            exportedFileName(activity.partFileName(shown.description, part), PassExportFormat.PNG),
+            shown,
+            request,
+            exportLabels(activity, shown),
+        )
+    }
+    // Several files cannot ask for a place each, so their PDF files go to the downloads.
+    suspend fun saveSeparate(pass: PassUiModel, request: PassExportRequest) = request.parts.forEach { part ->
+        if (request.options.format == PassExportFormat.PNG) {
+            savePng(pass, part, request)
+        } else {
+            val shown = viewModel.partPass(pass.id, part)
+            val name = exportedFileName(activity.partFileName(shown.description, part), PassExportFormat.PDF)
+            activity.contentResolver.createDownload(name, PassImageExporter.mimeType(PassExportFormat.PDF)) { uri ->
+                PassImageExporter.write(activity.contentResolver, uri, shown, request, exportLabels(activity, shown))
             }
         }
     }
     // A PNG goes to the gallery. A PDF is a document, so the user picks its place.
     fun saveExport(pass: PassUiModel, request: PassExportRequest, returnToPass: Boolean) {
-        when (request.options.format) {
-            PassExportFormat.PNG -> runExport(returnToPass, R.string.app_image_saved_to_gallery) {
-                PassImageExporter.writeToGallery(
-                    activity.contentResolver,
-                    exportedFileName(pass.description, PassExportFormat.PNG),
-                    pass,
-                    request,
-                    exportLabels(activity, pass),
-                )
+        val part = request.parts.singleOrNull()
+        if (part == null) {
+            val png = request.options.format == PassExportFormat.PNG
+            val message = if (png) R.string.app_image_saved_to_gallery else R.string.app_files_saved_to_downloads
+            runExport(returnToPass, message) { saveSeparate(pass, request) }
+        } else if (request.options.format == PassExportFormat.PNG) {
+            runExport(returnToPass, R.string.app_image_saved_to_gallery) { savePng(pass, part, request) }
+        } else {
+            pendingPdfExport = pass.id to request
+            val name = activity.partFileName(pass.description, part, pass.codeSnapshots())
+            exportPdfLauncher.launch(exportedFileName(name, PassExportFormat.PDF))
+        }
+    }
+    fun savePassFiles(pass: PassUiModel, parts: List<PassPart>) {
+        val part = parts.singleOrNull()
+        if (part != null) {
+            exportPassId = pass.id
+            exportPart = part
+            exportPassLauncher.launch(exportFileName(activity.partFileName(pass.description, part, pass.codeSnapshots())))
+            return
+        }
+        runExport(returnToPass = false, R.string.app_files_saved_to_downloads, R.string.app_export_failed) {
+            parts.forEach { item ->
+                val name = exportFileName(activity.partFileName(pass.description, item, pass.codeSnapshots()))
+                activity.contentResolver.createDownload(name, ESPASS_MIME_TYPE) { uri ->
+                    viewModel.exportPart(pass.id, uri, item)
+                }
             }
-            PassExportFormat.PDF -> {
-                pendingPdfExport = pass.id to request
-                exportPdfLauncher.launch(exportedFileName(pass.description, PassExportFormat.PDF))
-            }
+        }
+    }
+    fun givePassFile(passId: String, saves: Boolean) {
+        val pass = state.passes.firstOrNull { it.id == passId }
+        if (pass?.offersParts == true) {
+            partSheetPassId = passId
+            partSheetSaves = saves
+            partSheetCode = null
+        } else if (saves) {
+            exportPassId = passId
+            exportPart = PassPart.Whole
+            exportPassLauncher.launch(exportFileName(pass?.description))
+        } else {
+            viewModel.onAction(AppAction.SharePass(passId))
         }
     }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -386,6 +459,21 @@ fun PassTickApp(
         if (!granted) coroutineScope.launch {
             snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(activity.getString(R.string.app_calendar_permission_required))
+        }
+    }
+
+    // The dialog closes on a refusal, so the message is visible.
+    val calendarWritePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            viewModel.onAction(AppAction.UpdateCalendarEvent)
+        } else {
+            viewModel.onAction(AppAction.KeepCalendarEvent)
+            coroutineScope.launch {
+                snackbarHostState.currentSnackbarData?.dismiss()
+                snackbarHostState.showSnackbar(activity.getString(R.string.app_calendar_update_permission_required))
+            }
         }
     }
 
@@ -535,12 +623,13 @@ fun PassTickApp(
             PassDetailAction.Back -> popBackStack()
             PassDetailAction.Edit -> backStack.add(AppDestination.EditPass(passId))
             is PassDetailAction.EditDate -> backStack.add(AppDestination.EditPass(passId, action.field))
-            PassDetailAction.Share -> viewModel.onAction(AppAction.SharePass(passId))
-            PassDetailAction.Export -> {
-                val description = state.passes.firstOrNull { it.id == passId }?.description.orEmpty()
-                exportPassId = passId
-                exportPassLauncher.launch(exportFileName(description))
+            PassDetailAction.Share -> givePassFile(passId, saves = false)
+            is PassDetailAction.ShareCode -> {
+                partSheetPassId = passId
+                partSheetSaves = false
+                partSheetCode = action.index
             }
+            PassDetailAction.Export -> givePassFile(passId, saves = true)
             PassDetailAction.OpenImageExport -> backStack.add(AppDestination.ExportImage(passId))
             PassDetailAction.AddToCalendar -> {
                 if (ContextCompat.checkSelfPermission(activity, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED) {
@@ -601,6 +690,7 @@ fun PassTickApp(
             )
             is PassDetailAction.SetTags -> viewModel.onAction(AppAction.SetPassTags(passId, action.tagIds))
             is PassDetailAction.SetNotes -> viewModel.onAction(AppAction.SetPassNotes(passId, action.text))
+            is PassDetailAction.SetShowCodeHighlights -> viewModel.onAction(AppAction.SetShowCodeHighlights(action.value))
             PassDetailAction.RecordUse -> viewModel.onAction(AppAction.RecordPassUse(passId))
             PassDetailAction.Duplicate -> viewModel.onAction(AppAction.DuplicatePass(passId))
             is PassDetailAction.SetProtected -> setProtectedWithAuthentication(passId, action.isProtected)
@@ -696,6 +786,22 @@ fun PassTickApp(
                 },
             )
         }
+        // A locked app keeps the question until the unlock.
+        state.pendingCalendarUpdate?.takeUnless { appLocked }?.let { pending ->
+            CalendarUpdateDialog(
+                update = pending,
+                onUpdate = {
+                    if (ContextCompat.checkSelfPermission(activity, Manifest.permission.WRITE_CALENDAR) ==
+                        PackageManager.PERMISSION_GRANTED
+                    ) {
+                        viewModel.onAction(AppAction.UpdateCalendarEvent)
+                    } else {
+                        calendarWritePermissionLauncher.launch(Manifest.permission.WRITE_CALENDAR)
+                    }
+                },
+                onKeep = { viewModel.onAction(AppAction.KeepCalendarEvent) },
+            )
+        }
         Surface {
             Box(Modifier.fillMaxSize()) {
             if (appLocked) {
@@ -715,12 +821,7 @@ fun PassTickApp(
                     viewModel = viewModel,
                     activity = activity,
                     backStack = backStack,
-                    onBack = {
-                        if (backStack.lastOrNull() == AppDestination.ImportReview) {
-                            viewModel.onImportReviewAction(ImportReviewAction.Discard)
-                        }
-                        popBackStack()
-                    },
+                    onBack = { popBackStack() },
                     onOpenPass = { passId, replaceCurrent -> openPass(passId, replaceCurrent = replaceCurrent) },
                     onHomeAction = ::handleHomeAction,
                     onPassDetailAction = ::handlePassDetailAction,
@@ -755,6 +856,24 @@ fun PassTickApp(
                     homeListPosition = homeListPosition,
                 ),
             )
+            state.passes.firstOrNull { it.id == partSheetPassId }?.let { pass ->
+                // The sheet survives a rotation and the unlock does not.
+                if (requiresProtection(pass) && pass.id !in authenticatedPassIds && !protectedPassesRevealed) {
+                    LaunchedEffect(pass.id) { partSheetPassId = null }
+                } else {
+                    PartSheet(
+                        pass = pass,
+                        saves = partSheetSaves,
+                        code = partSheetCode,
+                        codeScan = viewModel::codeScan,
+                        onDismiss = { partSheetPassId = null },
+                        onConfirm = { parts ->
+                            partSheetPassId = null
+                            if (partSheetSaves) savePassFiles(pass, parts) else viewModel.onAction(AppAction.SharePass(pass.id, parts))
+                        },
+                    )
+                }
+            }
             if (showImportSourceSheet) {
                 ImportSourceSheet(
                     onDismiss = { showImportSourceSheet = false },
@@ -789,23 +908,24 @@ fun PassTickApp(
     }
 }
 
-private fun exportedFileName(description: String?, format: PassExportFormat): String {
-    val base = description.orEmpty()
-        .replace(Regex("[^A-Za-z0-9 _-]"), "")
-        .replace(Regex("\\s+"), " ")
-        .trim()
-        .ifBlank { "pass" }
-    return "$base ${org.threeten.bp.LocalDate.now()}.${PassImageExporter.extension(format)}"
+@Composable
+private fun CalendarUpdateDialog(update: PendingCalendarUpdate, onUpdate: () -> Unit, onKeep: () -> Unit) {
+    // The same 24-hour pattern as the date fields of the editor.
+    val format = DateTimeFormatter.ofPattern("EEE, d MMM yyyy · HH:mm")
+    fun text(millis: Long) = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).format(format)
+    AlertDialog(
+        onDismissRequest = onKeep,
+        title = { Text(stringResource(R.string.app_update_calendar_event_title)) },
+        text = { Text(stringResource(R.string.app_update_calendar_event_message, text(update.beginTimeMillis), text(update.endTimeMillis))) },
+        confirmButton = { TextButton(onClick = onUpdate) { Text(stringResource(R.string.app_update)) } },
+        dismissButton = { TextButton(onClick = onKeep) { Text(stringResource(R.string.app_keep_as_is)) } },
+    )
 }
+
+private fun exportedFileName(description: String?, format: PassExportFormat): String =
+    "${exportBaseName(description)} ${org.threeten.bp.LocalDate.now()}.${PassImageExporter.extension(format)}"
 
 private fun backupArchiveFileName(): String =
     "passtick-backup-${org.threeten.bp.LocalDate.now()}$backupFileExtension"
 
-private fun exportFileName(description: String?): String {
-    val base = description.orEmpty()
-        .replace(Regex("[^A-Za-z0-9 _-]"), "")
-        .replace(Regex("\\s+"), " ")
-        .trim()
-        .ifBlank { "pass" }
-    return "$base.espass"
-}
+private fun exportFileName(description: String?): String = "${exportBaseName(description)}.espass"

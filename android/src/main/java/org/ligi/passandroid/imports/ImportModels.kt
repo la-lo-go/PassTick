@@ -18,6 +18,8 @@ data class NormalizedRect(
 
     fun isValid(): Boolean = width > 0.02f && height > 0.02f
 
+    fun isFullFrame(): Boolean = left <= 0.001f && top <= 0.001f && right >= 0.999f && bottom >= 0.999f
+
     companion object {
         val Full = NormalizedRect(0f, 0f, 1f, 1f)
     }

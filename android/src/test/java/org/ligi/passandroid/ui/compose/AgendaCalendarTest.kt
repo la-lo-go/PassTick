@@ -98,5 +98,6 @@ class AgendaCalendarTest {
         endsAt = Instant.EPOCH,
         location = null,
         temporalState = EventTemporalState.PAST,
+        zoneId = ZoneId.of("UTC"),
     )
 }

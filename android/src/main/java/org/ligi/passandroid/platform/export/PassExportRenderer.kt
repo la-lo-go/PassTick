@@ -17,7 +17,6 @@ import org.ligi.passandroid.repository.PassExportTemplate
 import org.ligi.passandroid.repository.PassImageAspectRatio
 import org.ligi.passandroid.repository.PassImageExportOptions
 import org.ligi.passandroid.repository.PassImageOrientation
-import java.io.OutputStream
 import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.roundToInt
@@ -410,18 +409,12 @@ internal fun ExportPage.toBitmap(widthPx: Int): Bitmap {
     return bitmap
 }
 
-/** Writes the pages as a vector PDF. One unit is one point. */
-internal fun List<ExportPage>.writePdf(output: OutputStream) {
-    val pdf = PdfDocument()
-    try {
-        forEachIndexed { index, exportPage ->
-            val info = PdfDocument.PageInfo.Builder(exportPage.width.roundToInt(), exportPage.height.roundToInt(), index + 1).create()
-            val page = pdf.startPage(info)
-            exportPage.draw(page.canvas)
-            pdf.finishPage(page)
-        }
-        pdf.writeTo(output)
-    } finally {
-        pdf.close()
+/** Adds the pages as vector PDF pages. One unit is one point. */
+internal fun PdfDocument.add(exportPages: List<ExportPage>) {
+    exportPages.forEach { exportPage ->
+        val width = exportPage.width.roundToInt()
+        val page = startPage(PdfDocument.PageInfo.Builder(width, exportPage.height.roundToInt(), pages.size + 1).create())
+        exportPage.draw(page.canvas)
+        finishPage(page)
     }
 }

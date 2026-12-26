@@ -67,6 +67,7 @@ import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -84,6 +85,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -94,7 +96,11 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.ligi.passandroid.R
+import org.ligi.passandroid.export.PartSelection
 import org.ligi.passandroid.export.PassExportRequest
+import org.ligi.passandroid.export.PassPart
+import org.ligi.passandroid.export.canExport
+import org.ligi.passandroid.imports.CodeScan
 import org.ligi.passandroid.export.exportId
 import org.ligi.passandroid.platform.PassImageExporter
 import org.ligi.passandroid.platform.exportLabels
@@ -120,12 +126,33 @@ fun ExportImageScreen(
     settings: PassExportSettings,
     codeOnTop: Boolean,
     isBusy: Boolean,
+    codeScan: suspend (String) -> CodeScan? = { null },
+    partPass: suspend (String, PassPart) -> PassUiModel? = { _, _ -> null },
     onAction: (PassImageExportAction) -> Unit,
 ) {
     // Field picks last only for this export, so another pass never inherits them.
     var excludedFieldIds by rememberSaveable { mutableStateOf(emptyList<String>()) }
     val template = settings.template
-    val request = PassExportRequest(template, settings.selectedOptions, codeOnTop, excludedFieldIds.toSet())
+    // The ticket choice also lasts only for this export.
+    var selection by rememberSaveable { mutableStateOf(PartSelection()) }
+    val loaded = pass?.let { rememberCodeScan(it, codeScan) } ?: LoadedScan(null, true)
+    val request = PassExportRequest(
+        template,
+        settings.selectedOptions,
+        codeOnTop,
+        excludedFieldIds.toSet(),
+        pass?.parts(selection, loaded.scan) ?: listOf(PassPart.Whole),
+    )
+    // The preview shows the first part. It is null while another part loads.
+    val part = request.parts.first()
+    // The model is null when the part cannot be built.
+    val loadedPart by produceState<Pair<PassPart, PassUiModel?>?>(null, pass, part) {
+        value = null
+        if (pass != null && part != PassPart.Whole) value = part to partPass(pass.id, part)
+    }
+    val shown = if (part == PassPart.Whole) pass else loadedPart?.takeIf { it.first == part }?.second
+    val failed = part != PassPart.Whole && loadedPart?.first == part && shown == null
+    val ready = canExport(request.parts, loaded.isLoaded) && shown != null
     Scaffold(
         topBar = {
             TopAppBar(
@@ -138,7 +165,7 @@ fun ExportImageScreen(
             )
         },
         floatingActionButton = {
-            if (pass != null) ExportToolbar(request, isBusy, onAction)
+            if (pass != null && !failed) ExportToolbar(request, isBusy || !ready, onAction)
         },
     ) { padding ->
         if (pass == null) {
@@ -150,13 +177,27 @@ fun ExportImageScreen(
                 // The options scroll inside at most half the screen, so the preview always keeps its space.
                 val optionsMaxHeight = maxHeight * OPTIONS_HEIGHT_FRACTION
                 Column(Modifier.fillMaxSize()) {
-                    ExportPreview(pass, request, Modifier.fillMaxWidth().weight(1f).padding(12.dp))
+                    Box(Modifier.fillMaxWidth().weight(1f).padding(12.dp), contentAlignment = Alignment.Center) {
+                        // The key drops the image of the former part at once.
+                        when {
+                            failed -> Text(stringResource(R.string.export_part_failed))
+                            shown == null -> LoadingIndicator()
+                            else -> key(part) { ExportPreview(shown, request, Modifier.fillMaxSize()) }
+                        }
+                        if (request.parts.size > 1) FileCount(request.parts.size, Modifier.align(Alignment.BottomCenter))
+                    }
                     ExportOptions(
                         modifier = Modifier.heightIn(max = optionsMaxHeight),
                         pass = pass,
                     template = template,
                     options = settings.selectedOptions,
                     excludedFieldIds = excludedFieldIds.toSet(),
+                        tickets = {
+                            if (pass.offersParts) {
+                                SectionTitle(R.string.export_section_tickets)
+                                PartPicker(pass, loaded.scan, selection) { selection = it }
+                            }
+                        },
                         onExcludedFieldIds = { excludedFieldIds = it.toList() },
                         onAction = onAction,
                     )
@@ -202,6 +243,7 @@ private fun ExportOptions(
     template: PassExportTemplate,
     options: PassImageExportOptions,
     excludedFieldIds: Set<String>,
+    tickets: @Composable () -> Unit,
     onExcludedFieldIds: (Set<String>) -> Unit,
     onAction: (PassImageExportAction) -> Unit,
 ) {
@@ -219,6 +261,7 @@ private fun ExportOptions(
             ConnectedChoice(PassExportTemplate.entries, template, Modifier.height(56.dp), { stringResource(templateLabel(it)) }, ::templateIcon) {
                 onAction(PassImageExportAction.SelectTemplate(it))
             }
+            tickets()
             SectionTitle(R.string.export_section_format)
             // The format is one choice, so it uses a segmented control. Styles below are independent switches.
             ConnectedChoice(PassExportFormat.entries, options.format, Modifier.height(40.dp), { stringResource(formatLabel(it)) }) {
@@ -448,6 +491,17 @@ private fun aspectRatioLabel(ratio: PassImageAspectRatio, orientation: PassImage
         ratio.ratioWidth to ratio.ratioHeight
     }
     return "${width.toInt()}:${height.toInt()}"
+}
+
+@Composable
+private fun FileCount(count: Int, modifier: Modifier) {
+    Surface(modifier.padding(8.dp), shape = CircleShape, color = MaterialTheme.colorScheme.inverseSurface) {
+        Text(
+            pluralStringResource(R.plurals.export_part_files, count, count),
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+        )
+    }
 }
 
 private val CanvasShape = RoundedCornerShape(6.dp)

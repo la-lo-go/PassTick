@@ -18,9 +18,9 @@ class PassTimelineTest {
         val zone = ZoneId.of("Europe/Madrid")
         val timeline = buildPassTimeline(
             passes = listOf(
-                pass("past", "2026-08-29T21:59:59Z", "2026-08-29T22:00:00Z"),
-                pass("today", "2026-08-29T22:00:01Z", "2026-08-30T01:00:00Z"),
-                pass("upcoming", "2026-08-30T22:00:00Z", "2026-08-30T23:00:00Z"),
+                pass("past", "2026-08-29T23:59:59+02:00", "2026-08-30T00:00:00+02:00"),
+                pass("today", "2026-08-30T00:00:01+02:00", "2026-08-30T03:00:00+02:00"),
+                pass("upcoming", "2026-08-31T00:00:00+02:00", "2026-08-31T01:00:00+02:00"),
             ),
             now = Instant.parse("2026-08-30T10:00:00Z"),
             zoneId = zone,
@@ -48,14 +48,59 @@ class PassTimelineTest {
     }
 
     @Test
-    fun `groups the same instant by the selected display zone`() {
-        val pass = pass("flight", "2026-08-30T00:30:00Z", "2026-08-30T02:30:00Z")
+    fun `groups and shows an event in the zone of the pass`() {
+        val now = Instant.parse("2026-08-29T12:00:00Z")
+        val train = pass("train", "2026-08-31T00:10:00+02:00", "2026-08-31T02:00:00+02:00")
 
-        val madrid = buildPassTimeline(listOf(pass), Instant.parse("2026-08-29T12:00:00Z"), ZoneId.of("Europe/Madrid"))
-        val losAngeles = buildPassTimeline(listOf(pass), Instant.parse("2026-08-29T12:00:00Z"), ZoneId.of("America/Los_Angeles"))
+        listOf("Europe/Madrid", "America/Los_Angeles", "UTC").forEach { deviceZone ->
+            val day = buildPassTimeline(listOf(train), now, ZoneId.of(deviceZone)).days.single()
 
-        assertThat(madrid.days.single().date).isEqualTo(LocalDate.of(2026, 8, 30))
-        assertThat(losAngeles.days.single().date).isEqualTo(LocalDate.of(2026, 8, 29))
+            assertThat(day.date).isEqualTo(LocalDate.of(2026, 8, 31))
+            assertThat(day.events.single().shownAt).isEqualTo(ZonedDateTime.parse("2026-08-31T00:10:00+02:00"))
+        }
+    }
+
+    @Test
+    fun `the today state follows the date in the zone of the pass`() {
+        // It is 30 August in Tokyo and 29 August in UTC.
+        val timeline = buildPassTimeline(
+            listOf(pass("tokyo", "2026-08-30T09:00:00+09:00", "2026-08-30T10:00:00+09:00")),
+            Instant.parse("2026-08-29T20:00:00Z"),
+            ZoneId.of("UTC"),
+        )
+
+        assertThat(timeline.days.single().events.single().temporalState).isEqualTo(EventTemporalState.TODAY)
+    }
+
+    @Test
+    fun `days stay in date order when a later event has an earlier local date`() {
+        val timeline = buildPassTimeline(
+            listOf(
+                pass("tokyo", "2026-08-30T01:00:00+09:00", "2026-08-30T02:00:00+09:00"),
+                pass("los-angeles", "2026-08-29T20:00:00-07:00", "2026-08-29T21:00:00-07:00"),
+            ),
+            Instant.parse("2026-08-01T00:00:00Z"),
+            ZoneId.of("UTC"),
+        )
+
+        assertThat(timeline.days.map(TimelineDay::date))
+            .containsExactly(LocalDate.of(2026, 8, 29), LocalDate.of(2026, 8, 30))
+    }
+
+    @Test
+    fun `an end-only event shows its end and keeps the estimated start for reminders`() {
+        val end = ZonedDateTime.parse("2026-08-31T00:30:00+02:00")
+        val snapshot = pass("discount", "2026-08-30T10:00:00Z", "2026-08-30T12:00:00Z")
+            .copy(calendarTimeSpan = PassTimeSpanSnapshot(from = null, to = end))
+
+        val day = buildPassTimeline(listOf(snapshot), Instant.parse("2026-08-30T10:00:00Z"), ZoneId.of("UTC")).days.single()
+        val event = day.events.single()
+
+        assertThat(day.date).isEqualTo(LocalDate.of(2026, 8, 31))
+        assertThat(event.isEndOnly).isTrue()
+        assertThat(event.shownAt).isEqualTo(end)
+        assertThat(event.temporalState).isEqualTo(EventTemporalState.UPCOMING)
+        assertThat(event.startsAt).isEqualTo(end.minusHours(2).toInstant())
     }
 
     @Test
@@ -63,8 +108,8 @@ class PassTimelineTest {
         val zone = ZoneId.of("Europe/Madrid")
         val timeline = buildPassTimeline(
             passes = listOf(
-                pass("late", "2026-03-29T21:59:59Z", "2026-03-29T22:30:00Z"),
-                pass("tomorrow", "2026-03-29T22:00:00Z", "2026-03-29T23:00:00Z"),
+                pass("late", "2026-03-29T23:59:59+02:00[Europe/Madrid]", "2026-03-30T00:30:00+02:00[Europe/Madrid]"),
+                pass("tomorrow", "2026-03-30T00:00:00+02:00[Europe/Madrid]", "2026-03-30T01:00:00+02:00[Europe/Madrid]"),
             ),
             now = Instant.parse("2026-03-29T10:00:00Z"),
             zoneId = zone,
