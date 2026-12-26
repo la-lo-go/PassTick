@@ -74,38 +74,7 @@ class DataStoreSettingsRepositoryTest {
             repository.setImageExportTemplate(PassExportTemplate.SHEET)
             repository.setCodePassId("pass-1")
 
-            val restored = repository.settings.first {
-                it.themeMode == ThemeMode.DARK && it.amoledBlackBackground && !it.automaticBrightness &&
-                    !it.dynamicColors && it.accentColor == 0xFF006C4CL && it.colorStyle == ColorStyle.VIBRANT &&
-                    it.codeSizeStep == 2 && it.codeWhiteSurround && it.codeExtraQuietZone &&
-                    it.codeRotateQuarterTurn && !it.codeKeepScreenOn &&
-                    it.sortOrder == PassSortOrder.TYPE && it.passOrder == listOf("pass-3", "pass-1") &&
-                    it.selectedCategoryId == "archive" &&
-                    it.categories == categories &&
-                    !it.highlightTodayPasses && it.automaticallyMarkPast && it.offerCalendarAfterImport &&
-                    it.remindersEnabled && it.reminderMinutes == setOf(15, 30) &&
-                    it.reminderExcludedPassIds == setOf("pass-2") &&
-                    it.reminderLeadMinutesByPass == mapOf("pass-3" to 45) &&
-                    it.reminderExactPassIds == setOf("pass-4") &&
-                    it.reminderActionsByPass == mapOf("pass-3" to setOf(NotificationAction.OPEN_CODE)) &&
-                    it.notificationAccessWindowMinutes == 30 && it.notificationExactTiming &&
-                    !it.notificationActionsEnabled &&
-                    it.notificationLockScreenDetail == NotificationLockScreenDetail.HIDDEN &&
-                    it.lockAllPasses && it.showProtectedPassLockIcon &&
-                    it.blurProtectedPassCards && it.separateProtectedPasses && it.blockScreenshots &&
-                    !it.trashEnabled &&
-                    it.imageExport.template == PassExportTemplate.SHEET &&
-                    it.imageExport.optionsFor(PassExportTemplate.TICKET) == imageExportOptions &&
-                    it.imageExport.optionsFor(PassExportTemplate.SHEET) == sheetOptions &&
-                    it.imageExport.optionsFor(PassExportTemplate.CODE) == PassExportTemplate.CODE.defaultOptions &&
-                    it.codePassId == "pass-1" &&
-                    it.passDetailSectionOrder == listOf(
-                        PassDetailSection.BARCODE,
-                        PassDetailSection.ARTWORK,
-                        PassDetailSection.FIELDS,
-                        PassDetailSection.LOCATIONS,
-                    ) && it.hiddenPassDetailSections == setOf(PassDetailSection.ARTWORK)
-            }
+            val restored = repository.settings.first()
 
             assertThat(restored).isEqualTo(
                 AppSettings(
@@ -139,9 +108,12 @@ class DataStoreSettingsRepositoryTest {
                     notificationLockScreenDetail = NotificationLockScreenDetail.HIDDEN,
                     passDetailSectionOrder = listOf(
                         PassDetailSection.BARCODE,
+                        PassDetailSection.ACTIONS,
+                        PassDetailSection.BACK_FIELDS,
                         PassDetailSection.ARTWORK,
                         PassDetailSection.FIELDS,
                         PassDetailSection.LOCATIONS,
+                        PassDetailSection.NOTES,
                     ),
                     hiddenPassDetailSections = setOf(PassDetailSection.ARTWORK),
                     hiddenHomeCardSections = setOf(HomeCardSection.CREATOR),
