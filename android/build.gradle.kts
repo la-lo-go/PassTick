@@ -65,6 +65,11 @@ android {
         }
     }
 
+    androidResources {
+        // The app maps the text recognition models from the APK, which needs them without compression.
+        noCompress += "onnx"
+    }
+
     buildFeatures {
         buildConfig = true
         compose = true
@@ -77,6 +82,8 @@ android {
     }
 
     packaging {
+        // The text recognition library is large. Compressed, it more than halves its share of the APK.
+        jniLibs.useLegacyPackaging = true
         resources.excludes += setOf(
             "asm-license.txt",
             "LICENSE",
@@ -134,6 +141,7 @@ dependencies {
     implementation(libs.navigation3.runtime)
     implementation(libs.navigation3.ui)
     implementation(libs.okio)
+    implementation(libs.onnxruntime)
     implementation(libs.threetenabp)
     implementation(libs.timber)
     implementation(libs.zip4j)
