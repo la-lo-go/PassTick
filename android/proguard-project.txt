@@ -26,3 +26,6 @@
 
 # Moshi reads enum constants by field name; obfuscation breaks EnumJsonAdapter.
 -keep enum org.ligi.passandroid.imports.ImportSource { *; }
+
+# ONNX Runtime finds its Java classes from native code.
+-keep class ai.onnxruntime.** { *; }

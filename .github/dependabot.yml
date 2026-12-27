@@ -5,6 +5,10 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 10
+    ignore:
+      # Version 1.29 and later add telemetry and the INTERNET permission.
+      - dependency-name: "com.microsoft.onnxruntime:onnxruntime-android"
+        versions: [">=1.29"]
 
   - package-ecosystem: github-actions
     directory: "/"
