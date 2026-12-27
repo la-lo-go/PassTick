@@ -35,6 +35,7 @@ This repository is an independent modernization of the original [PassAndroid pro
 - Open or share `.pkpass` and `.esPass` files, or import several files in one operation.
 - Add PDFs, screenshots, and photos as passes, or capture a pass with the camera.
 - Detect every barcode in a document automatically: across PDF pages, in four rotations, and with inverted colors.
+- Read the type, title, date, time, and place of a photo or PDF on the device, without a network. See [Document text recognition](docs/features/document-text-recognition.md).
 - Review before saving: suggested title and accent color, rotate, crop, and select the codes to keep.
 - Read the original PDF page by page inside the pass, with zoom.
 
@@ -100,4 +101,4 @@ The `upstream` Git remote points to the original [PassAndroid repository](https:
 
 ## License
 
-This project is licensed under the [GNU General Public License version 3](COPYING). Original copyright notices and visible upstream attribution are preserved.
+This project is licensed under the [GNU General Public License version 3](COPYING). Original copyright notices and visible upstream attribution are preserved. The app contains the [PP-OCRv6](https://github.com/PaddlePaddle/PaddleOCR) models (Apache License 2.0) and [ONNX Runtime](https://github.com/microsoft/onnxruntime) (MIT License).

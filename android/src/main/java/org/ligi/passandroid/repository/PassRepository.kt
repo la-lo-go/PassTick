@@ -35,6 +35,7 @@ import org.ligi.passandroid.imports.LocatedCode
 import org.ligi.passandroid.imports.NormalizedRect
 import org.ligi.passandroid.imports.expires
 import org.ligi.passandroid.imports.firstBoardingPass
+import org.ligi.passandroid.imports.ocr.DocumentOcr
 import org.ligi.passandroid.imports.readDocumentDetails
 import org.ligi.passandroid.model.PassStore
 import org.ligi.passandroid.model.PassBitmapDefinitions
@@ -320,7 +321,12 @@ class FilePassRepository(
         val previewPng = DocumentImportProcessor.encodePng(bitmap)
         File(staging, PAGE_ZERO_FILE_NAME).writeBytes(previewPng)
         val detectedCodes = DocumentImportProcessor.detectCodes(bitmap)
-        val details = readDocumentDetails(detectedCodes, text = "", today = LocalDate.now())
+        val details = readDocumentDetails(
+            codes = detectedCodes,
+            text = "",
+            today = LocalDate.now(),
+            page = DocumentOcr.read(context, bitmap),
+        )
         val displayName = DocumentImportProcessor.displayName(context, uri)
             .takeUnless { source == ImportSource.CAMERA }
         return ImportDraft(
@@ -366,6 +372,7 @@ class FilePassRepository(
             codes = detectedCodes.values.toList(),
             text = DocumentImportProcessor.readPdfText(pdf),
             today = LocalDate.now(),
+            page = DocumentOcr.read(context, pageZero),
         )
         return ImportDraft(
             id = id,
