@@ -1,5 +1,6 @@
 package org.ligi.passandroid.imports
 
+import org.ligi.passandroid.imports.ocr.RecognizedText
 import org.ligi.passandroid.model.pass.PassType
 import org.threeten.bp.LocalDate
 import org.threeten.bp.LocalTime
@@ -28,9 +29,17 @@ data class DocumentDetails(
 /** The date of these types is the last valid day, not the start of an event. */
 val PassType.expires: Boolean get() = this == PassType.COUPON || this == PassType.VOUCHER
 
-/** Combines the barcodes and the text of a document. The boarding pass code wins because its format is fixed. */
-fun readDocumentDetails(codes: List<DetectedCode>, text: String, today: LocalDate): DocumentDetails {
-    val fromText = DocumentTextParser.parse(text, today)
+/**
+ * Combines the barcodes, the text layer, and the recognized text of the first page. The text layer is exact, so the
+ * recognized text replaces it only when it is empty. The boarding pass code wins because its format is fixed.
+ */
+fun readDocumentDetails(
+    codes: List<DetectedCode>,
+    text: String,
+    today: LocalDate,
+    page: RecognizedText = RecognizedText.Empty,
+): DocumentDetails {
+    val fromText = DocumentTextParser.parse(text.ifBlank { page.text }, today, page)
     val boardingPass = codes.firstBoardingPass() ?: return fromText
     return fromText.withBoardingPass(boardingPass, today)
 }

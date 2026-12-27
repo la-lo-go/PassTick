@@ -81,7 +81,7 @@ class DocumentTextParserTest {
     fun `a loyalty card has no date`() {
         val details = parse("DECATHLON\nTarjeta de socio\nPuntos: 320\nMiembro desde 14/06/2018")
 
-        assertThat(details).isEqualTo(DocumentDetails(type = PassType.LOYALTY))
+        assertThat(details).isEqualTo(DocumentDetails(title = "DECATHLON", type = PassType.LOYALTY))
     }
 
     @Test
